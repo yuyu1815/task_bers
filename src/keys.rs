@@ -174,9 +174,11 @@ pub fn init() {
         }
     }
 }
+pub fn input_access() -> bool {
+    unsafe { CGPreflightListenEventAccess() }
+}
 pub fn refresh(side: WinKey) -> bool {
-    let allowed = side != WinKey::Off
-        && (crate::windows::trusted() || unsafe { CGPreflightListenEventAccess() });
+    let allowed = side != WinKey::Off && (crate::windows::trusted() || input_access());
     let active =
         HOOK.with_borrow(|hook| !hook.tap.is_null() && unsafe { CGEventTapIsEnabled(hook.tap) });
     if allowed == active {

@@ -6,10 +6,11 @@ source scripts/identity.sh
 reserve=${TENBAR_FREE_MIB:-3072}
 [[ "$reserve" =~ ^[0-9]+$ ]] || { echo "TENBAR_FREE_MIB must be a number" >&2; exit 2; }
 mode=${1:-release}
-case "$mode" in release|install|check|clean) ;; *) echo "usage: ./build [release|install|check|clean]" >&2; exit 2;; esac
+case "$mode" in release|install|check|clean|status) ;; *) echo "usage: ./build [release|install|check|clean|status]" >&2; exit 2;; esac
 if (( $# > 1 )) && [[ "$mode" != install || "$2" != --migrate-signature || $# != 2 ]]; then
     echo "usage: ./build install [--migrate-signature]" >&2; exit 2
 fi
+if [[ $mode == status ]]; then exec ./scripts/status.sh; fi
 mkdir -p .work
 # macOS shlock uses the PID to recover a stale lock on the next build.
 if ! /usr/bin/shlock -p "$$" -f "$PWD/.work/build.lock"; then

@@ -64,6 +64,25 @@ fn main() {
         let app = mac::app();
         let _: bool = msg_send![&*app,setActivationPolicy:1isize];
         let _: () = msg_send![&*app, finishLaunching];
+        if std::env::args().nth(1).as_deref() == Some("--permissions") {
+            // Preflight only. No event tap, AX enumeration, screen content,
+            // new permission requests, or changes to the running instance.
+            for (name, allowed) in [
+                ("入力監視", keys::input_access()),
+                ("アクセシビリティ", windows::trusted()),
+                ("画面収録", windows::screen_access()),
+            ] {
+                println!(
+                    "{}  {name}",
+                    if allowed {
+                        "✓ 許可済み"
+                    } else {
+                        "○ 未許可　"
+                    }
+                );
+            }
+            return;
+        }
         if std::env::args().nth(1).as_deref() == Some("--diagnose") {
             println!(
                 "screens={:?} apps={} catalog={} accessibility={} capture={} login={} volume={:?}",
