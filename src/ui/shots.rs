@@ -1,0 +1,267 @@
+//! All images in the offline guide use native TenBar views and a fixed
+//! catalog of system apps. Never use live windows or user documents here.
+use super::*;
+use crate::paint::{Scene, WHITE};
+
+pub fn snapshots() {
+    let mut bar = Bar::new(PathBuf::new(), true);
+    std::fs::create_dir_all("target/shots").unwrap();
+    bar.screen = r(0., 0., 1200., 800.);
+    for (i, app) in bar.apps.iter_mut().enumerate() {
+        app.pid = if i == 0 || i == 2 { 100 + i as i32 } else { 0 }
+    }
+    bar.catalog.retain(|a| {
+        a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
+    });
+    bar.active = 100;
+    bar.window_counts.insert(100, 3);
+    bar.running = bar.apps.iter().filter(|a| a.running()).cloned().collect();
+    bar.time = Date {
+        year: 2026,
+        month: 12,
+        day: 13,
+        hour: 14,
+        minute: 30,
+        second: 0,
+    };
+    bar.layout();
+    bar.note_active(102);
+    bar.note_active(100);
+    bar.bar.snapshot("target/shots/bar.png");
+    bar.key(Key::Step(false));
+    assert_eq!(bar.anchor, Some(Item::App(0)));
+    bar.keyboard(124);
+    assert_eq!(bar.anchor, Some(Item::App(1)));
+    bar.bar.snapshot("target/shots/keyboard.png");
+    bar.key(Key::Tray);
+    assert_eq!(bar.anchor, Some(Item::Tray));
+    bar.keyboard(53);
+    assert_eq!(bar.fly, Fly::None);
+    for (name, fly, item) in [
+        ("start", Fly::Start, Item::Start),
+        ("discover", Fly::Search, Item::Search),
+        ("actions", Fly::Actions, Item::Actions),
+        ("calendar", Fly::Calendar, Item::Clock),
+        ("view", Fly::View, Item::View),
+        ("tray", Fly::Tray, Item::Tray),
+        ("sound", Fly::Sound, Item::Sound),
+    ] {
+        bar.dismiss();
+        bar.open(fly, item, false);
+        bar.pop.snapshot(&format!("target/shots/{name}.png"));
+        if fly == Fly::Calendar {
+            bar.action(Hit::PickDate(2026, 12, 15), false);
+            bar.pop.snapshot("target/shots/selected.png");
+            bar.action(Hit::ZoomOut, false);
+            bar.pop.snapshot("target/shots/months.png");
+            bar.action(Hit::ZoomOut, false);
+            bar.pop.snapshot("target/shots/years.png");
+        }
+        if fly == Fly::Actions {
+            bar.action(Hit::Toggle(OptionKey::Expand), false);
+            bar.pop.snapshot("target/shots/collapsed.png");
+            bar.action(Hit::Toggle(OptionKey::Expand), false);
+        }
+        if fly == Fly::Start {
+            let start = bar.pop.illustration();
+            let idle_bar = bar.bar.illustration();
+            let n = bar.launch_length();
+            bar.action(Hit::Fold, false);
+            assert_eq!(bar.launch_length(), n + 1);
+            bar.action(Hit::Fold, false);
+            assert_eq!(bar.launch_length(), n);
+            bar.action(Hit::Rail, false);
+            bar.pop.snapshot("target/shots/rail.png");
+            bar.action(Hit::Rail, false);
+            bar.letter('A');
+            bar.pop.snapshot("target/shots/alphabet.png");
+            bar.letter('C');
+            bar.type_search("電卓".into());
+            assert_eq!(bar.fly, Fly::Search);
+            let search = bar.pop.illustration();
+            let input = bar.bar.illustration();
+            guide_panels(start, idle_bar, search, input);
+        }
+    }
+    bar.preview(
+        0,
+        vec![Card {
+            app: bar.apps[0].clone(),
+            window: None,
+        }],
+        false,
+    );
+    bar.pop.snapshot("target/shots/preview.png");
+    bar.app_menu(bar.apps[0].clone(), None);
+    bar.pop.snapshot("target/shots/jump.png");
+    bar.start_menu();
+    bar.pop.snapshot("target/shots/winx.png");
+    bar.settings_menu();
+    bar.pop.snapshot("target/shots/settings.png");
+    bar.dismiss();
+    bar.config.edge = Edge::Left;
+    bar.config.light = true;
+    bar.layout();
+    bar.bar.snapshot("target/shots/left.png");
+    bar.config.edge = Edge::Bottom;
+    bar.config.light = false;
+    bar.screen.w = 1000.;
+    bar.layout();
+    let scene = bar.guide_scene();
+    bar.pop.set(r(0., 0., 1000., 182.));
+    bar.pop.update(scene);
+    bar.pop.snapshot("target/shots/map.png");
+    panel_checks(&mut bar);
+}
+
+/// Off-screen AppKit integration, including animation selectors and reflow
+/// of the native material when switching orientation or compact search.
+fn panel_checks(bar: &mut Bar) {
+    bar.dismiss();
+    bar.bar.check_editor();
+    assert!(!crate::QUEUE.take().is_empty());
+    let added = mac::recently_added(&bar.catalog);
+    assert!(added.is_empty()); // The demo catalog includes only system apps.
+    let sample = [App::new(
+        std::env::current_dir()
+            .unwrap()
+            .join("target/shots")
+            .to_string_lossy()
+            .to_string(),
+        "TenBar".into(),
+    )];
+    assert!(mac::recently_added(&sample).iter().all(|i| *i == 0));
+    for (n, (edge, light, enabled)) in [
+        (Edge::Top, false, true),
+        (Edge::Right, true, true),
+        (Edge::Bottom, false, false),
+        (Edge::Left, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bar.config.edge = edge;
+        bar.config.light = light;
+        bar.config.search = tenbar::model::Search::Icon;
+        bar.bar.material(light, enabled);
+        bar.pop.material(light, enabled);
+        bar.layout();
+        bar.bar.snapshot(&format!("target/shots/test-edge-{n}.png"));
+        bar.start();
+        assert_eq!(bar.fly, Fly::Start);
+        use tenbar::launcher::{BACK_TAB, Focus};
+        for (code, expected) in [
+            (48, Focus::List),
+            (48, Focus::Tile(0)),
+            (125, Focus::Tile(3)),
+            (124, Focus::Tile(4)),
+            (48, Focus::Rail(0)),
+            (126, Focus::Rail(5)),
+            (BACK_TAB, Focus::Tile(0)),
+            (123, Focus::List),
+        ] {
+            bar.keyboard(code);
+            assert_eq!(bar.launcher.focus, expected);
+        }
+        bar.pop.animate(edge, 22.);
+        bar.pop
+            .snapshot(&format!("target/shots/test-start-{n}.png"));
+        bar.type_search("電卓".into());
+        assert_eq!(bar.fly, Fly::Search);
+        bar.keyboard(BACK_TAB);
+        assert!(bar.launcher.category == Category::Settings);
+        bar.keyboard(48);
+        assert!(bar.launcher.category == Category::All);
+        assert!(
+            bar.hits
+                .iter()
+                .any(|(hit, _)| matches!(hit,Hit::Launch(p) if p.ends_with("/Calculator.app")))
+        );
+        bar.pop
+            .snapshot(&format!("target/shots/test-search-{n}.png"));
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::Start);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::None);
+        bar.settings_menu();
+        bar.keyboard(125);
+        bar.keyboard(125);
+        bar.keyboard(124);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::Jump);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::None);
+    }
+    println!(
+        "Verified all four edges, materials, menu hierarchy, focus order, search and escape paths"
+    );
+}
+
+/// Use the exact rendered Start, search result and bar for a three-step
+/// illustrated walkthrough. Keep the bottom row at its native 1:1 size.
+fn guide_panels(start: Id, idle: Id, search: Id, input: Id) {
+    let mut frame = Panel::new(true);
+    let mut s = Scene::default();
+    s.image(r(0., 0., 818., 668.), search.clone());
+    s.detail(0., 668., r(48., 0., 818., 40.), input.clone());
+    frame.set(r(0., 0., 818., 708.));
+    frame.update(s);
+    frame.snapshot("target/shots/search.png");
+    let mut s = Scene::default();
+    let blue = 0x006cbb;
+    let ink = 0x102a42;
+    let dim = 0x3e5a71;
+    let yellow = 0xffc845;
+    s.fill(r(648., 0., 552., 638.), 0xf1f6fb);
+    s.image(r(0., 0., 648., 638.), start);
+    s.image(r(0., 638., 1200., 40.), idle);
+    s.glyph("start", r(690., 37., 20., 20.), blue);
+    s.heading(
+        r(724., 30., 432., 34.),
+        format!(
+            "TenBar  {}     /     スタートと検索",
+            env!("CARGO_PKG_VERSION")
+        ),
+        blue,
+        17.,
+    );
+    for (y, label, heading) in [
+        (98., "1", "⌘ を押して離す"),
+        (214., "2", "そのまま「電卓」と入力"),
+        (433., "3", "Enter で計算機を開く"),
+    ] {
+        s.fill(r(690., y, 34., 34.), blue);
+        s.center(r(690., y, 34., 34.), label, WHITE, 20.);
+        s.heading(r(742., y - 6., 422., 46.), heading, ink, 28.);
+    }
+    s.text(
+        r(743., 142., 416., 33.),
+        "左下のロゴや Ctrl ＋ Esc でも開きます",
+        dim,
+        18.,
+    );
+    s.detail(743., 266., r(48., 0., 288., 40.), input);
+    s.glyph("down", r(756., 313., 17., 17.), blue);
+    s.detail(743., 338., r(0., 100., 376., 52.), search);
+    s.text(
+        r(743., 477., 410., 31.),
+        "↑ ↓ で候補を選択　　Esc で戻る",
+        dim,
+        18.,
+    );
+    s.fill(r(690., 539., 468., 1.), 0xcbdce9);
+    s.heading(r(690., 556., 462., 30.), "⌘ が反応しないとき", blue, 18.);
+    s.text(
+        r(690., 588., 472., 33.),
+        "右端の吹き出し → Windows キー → 入力監視",
+        ink,
+        18.,
+    );
+    s.border(r(1., 639., 46., 38.), yellow, 2.);
+    s.border(r(1147., 639., 46., 38.), yellow, 2.);
+    s.fill(r(1169., 600., 2., 36.), blue);
+    s.glyph("down", r(1162., 620., 16., 18.), blue);
+    frame.set(r(0., 0., 1200., 678.));
+    frame.update(s);
+    frame.snapshot("target/shots/overview.png");
+}

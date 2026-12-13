@@ -432,13 +432,28 @@ impl Panel {
             let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
         }
     }
-    pub fn snapshot(&self, file: &str) {
+    fn bitmap(&self) -> Id {
         unsafe {
             let a = self.view.bounds();
             assert_eq!(a.size.width, self.frame.w);
             assert_eq!(a.size.height, self.frame.h);
             let rep: Id = msg_send![&*self.view,bitmapImageRepForCachingDisplayInRect:a];
             let _: () = msg_send![&*self.view,cacheDisplayInRect:a,toBitmapImageRep:&*rep];
+            rep
+        }
+    }
+    /// Render only our off-screen view, with no access to the desktop.
+    pub fn illustration(&self) -> Id {
+        unsafe {
+            let raw: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+            let image: Id = msg_send![raw,initWithSize:self.view.bounds().size];
+            let _: () = msg_send![&*image,addRepresentation:&*self.bitmap()];
+            image
+        }
+    }
+    pub fn snapshot(&self, file: &str) {
+        unsafe {
+            let rep = self.bitmap();
             let props: Id = msg_send![class!(NSDictionary), dictionary];
             let data: Id = msg_send![&*rep,representationUsingType:4usize,properties:&*props];
             let ok: bool = msg_send![&*data,writeToFile:&*ns(file),atomically:true];

@@ -52,7 +52,7 @@ enum Paint {
     Background(Rect, Color, f64),
     Fill(Rect, Color),
     Text(Rect, String, Color, f64, bool, bool),
-    Image(Rect, Id),
+    Image(Rect, Id, NSRect),
     Shape(Vec<NSPoint>, Color, f64),
     Circle(Rect, Color, f64),
 }
@@ -94,7 +94,13 @@ impl Scene {
         self.0.push(Paint::Text(a, s.into(), c, size, true, false))
     }
     pub fn image(&mut self, a: Rect, img: Id) {
-        self.0.push(Paint::Image(a, img))
+        self.0.push(Paint::Image(a, img, NSRect::default()))
+    }
+    pub fn detail(&mut self, x: f64, y: f64, part: Rect, img: Id) {
+        let size: NSSize = unsafe { msg_send![&*img, size] };
+        let src = r(part.x, size.height - part.y - part.h, part.w, part.h);
+        self.0
+            .push(Paint::Image(r(x, y, part.w, part.h), img, rect(src)))
     }
     fn path(&mut self, a: Rect, pts: &[(f64, f64)], c: Color, t: f64) {
         self.0.push(Paint::Shape(
@@ -346,9 +352,9 @@ impl Scene {
                         let _: () = msg_send![&*color(*c), setFill];
                         let _: () = msg_send![class!(NSBezierPath),fillRect:rect(*a)];
                     }
-                    Paint::Image(a, img) => {
+                    Paint::Image(a, img, source) => {
                         let nil = std::ptr::null::<AnyObject>();
-                        let _: () = msg_send![&**img,drawInRect:rect(*a),fromRect:NSRect::default(),operation:2usize,fraction:1.0f64,respectFlipped:true,hints:nil];
+                        let _: () = msg_send![&**img,drawInRect:rect(*a),fromRect:*source,operation:2usize,fraction:1.0f64,respectFlipped:true,hints:nil];
                     }
                     Paint::Shape(pts, c, t) => {
                         let path: Id = msg_send![class!(NSBezierPath), bezierPath];
