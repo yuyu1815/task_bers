@@ -21,8 +21,7 @@ fi
 cp target/TenBar.icns "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/guide"
 cp docs/guide.html docs/*.png "$app/Contents/Resources/guide/"
-codesign --force --sign "${TENBAR_SIGN_IDENTITY:--}" --timestamp=none "$app"
-codesign --verify --strict "$app"
+./scripts/sign.sh "$app"
 if [[ -e dist/TenBar.app ]]; then mv dist/TenBar.app "$stage/previous.app"; fi
 mv "$app" dist/TenBar.app
 du -sh dist/TenBar.app

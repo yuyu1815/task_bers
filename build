@@ -2,10 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source scripts/cache.sh
+source scripts/identity.sh
 reserve=${TENBAR_FREE_MIB:-3072}
 [[ "$reserve" =~ ^[0-9]+$ ]] || { echo "TENBAR_FREE_MIB must be a number" >&2; exit 2; }
 mode=${1:-release}
 case "$mode" in release|install|check|clean) ;; *) echo "usage: ./build [release|install|check|clean]" >&2; exit 2;; esac
+if (( $# > 1 )) && [[ "$mode" != install || "$2" != --migrate-signature || $# != 2 ]]; then
+    echo "usage: ./build install [--migrate-signature]" >&2; exit 2
+fi
 mkdir -p .work
 # macOS shlock uses the PID to recover a stale lock on the next build.
 if ! /usr/bin/shlock -p "$$" -f "$PWD/.work/build.lock"; then
@@ -52,6 +56,13 @@ if [[ $mode != check ]]; then
             if [[ -L "$destination" ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")" != dev.yuyu1815.TenBar ]]; then
                 echo "Refusing to replace an unrelated app." >&2; exit 1
             fi
+            if ! same_identity "$destination" dist/TenBar.app; then
+                if [[ ${2:-} != --migrate-signature ]]; then
+                    echo "Signature changed. Keeping your installed TenBar. To migrate once, use ./build install --migrate-signature" >&2
+                    exit 1
+                fi
+                echo "Migrating TenBar's identity. macOS may ask for permissions again."
+            fi
             if pgrep -x TenBar >/dev/null; then
                 echo "Quit TenBar before updating." >&2; exit 1
             fi
@@ -59,7 +70,13 @@ if [[ $mode != check ]]; then
         next=$(mktemp -d "$HOME/Applications/.tenbar.XXXXXXXX")
         ditto dist/TenBar.app "$next/TenBar.app"
         codesign --verify --strict "$next/TenBar.app"
-        if [[ -d "$destination" ]]; then mv "$destination" "$next/previous.app"; fi
+        if [[ -d "$destination" ]]; then
+            backup="$HOME/Library/Application Support/TenBar/Backups"
+            mkdir -p "$backup"
+            ditto -c -k --norsrc --noextattr --keepParent "$destination" "$next/previous.zip"
+            mv -f "$next/previous.zip" "$backup/TenBar-previous.zip"
+            mv "$destination" "$next/previous.app"
+        fi
         if ! mv "$next/TenBar.app" "$destination"; then
             if [[ -d "$next/previous.app" ]]; then mv "$next/previous.app" "$destination"; fi
             exit 1

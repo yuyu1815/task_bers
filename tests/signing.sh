@@ -1,0 +1,35 @@
+#!/bin/bash
+# Prove that changing code preserves identity, but changing the key does not.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/identity.sh
+sample=$(mktemp -d)
+trap 'rm -rf "$sample"' EXIT
+unset TENBAR_SIGN_IDENTITY
+for name in v1 v2; do
+    app="$sample/$name.app"
+    mkdir -p "$app/Contents/MacOS"
+    cp bundle/Info.plist "$app/Contents/"
+    echo "int main(void) {return ${name#v};}" | /usr/bin/clang -x c - -o "$app/Contents/MacOS/TenBar"
+    ./scripts/sign.sh "$app"
+done
+first="$sample/v1.app"
+second="$sample/v2.app"
+cd_hash() {
+    /usr/bin/codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'
+}
+[[ -n "$(cd_hash "$first")" && "$(cd_hash "$first")" != "$(cd_hash "$second")" ]]
+same_identity "$first" "$second"
+echo 'PASS: different executable hashes satisfy both versions of the signing requirement'
+/usr/bin/ditto "$second" "$sample/other.app"
+mkdir -p "$sample/other/Library/Caches"
+cp -R "$HOME/Library/Caches/dev.yuyu1815.TenBar.build" "$sample/other/Library/Caches/"
+HOME="$sample/other" ./scripts/sign.sh "$sample/other.app"
+if same_identity "$first" "$sample/other.app"; then exit 1; fi
+echo 'PASS: same bundle identifier, different certificate rejected'
+unlink "$sample/other/Library/Application Support/TenBarSigning/certificate.pem"
+if HOME="$sample/other" ./scripts/sign.sh "$sample/other.app"; then exit 1; fi
+echo 'PASS: missing certificate will not cause a silent key change'
+/usr/bin/codesign -fs - "$second"
+if same_identity "$first" "$second"; then exit 1; fi
+echo 'PASS: ad-hoc signature rejected'
