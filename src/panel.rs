@@ -138,7 +138,7 @@ define_class!(
 pub struct Panel {
     win: Retained<Sheet>,
     view: Retained<Canvas>,
-    field: Option<Id>,
+    field: Id,
     pub frame: Rect,
 }
 impl Panel {
@@ -166,7 +166,7 @@ impl Panel {
                 let types: Id = msg_send![class!(NSArray),arrayWithObject:&*ns("public.file-url")];
                 let _: () = msg_send![&*view,registerForDraggedTypes:&*types];
             }
-            let field = if popup {
+            let field = {
                 let raw: Allocated<AnyObject> = msg_send![class!(NSTextField), alloc];
                 let field: Id = msg_send![raw,initWithFrame:rect(r(0.,0.,100.,25.))];
                 let _: () = msg_send![&*field,setHidden:true];
@@ -176,15 +176,13 @@ impl Panel {
                 let _: () = msg_send![&*field,setUsesSingleLineMode:true];
                 let _: () = msg_send![&*field,setFont:&*paint::font(15.,false)];
                 let _: () = msg_send![&*field,setTextColor:&*paint::color(0x151515)];
-                let _: () = msg_send![&*field,setPlaceholderString:&*ns("ここに入力して検索")];
+                let _: () = msg_send![&*field,setAccessibilityLabel:&*ns("ここに入力して検索")];
                 let appearance: Id =
                     msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
                 let _: () = msg_send![&*field,setAppearance:&*appearance];
                 let _: () = msg_send![&*field,setDelegate:&*view];
                 let _: () = msg_send![&*view,addSubview:&*field];
-                Some(field)
-            } else {
-                None
+                field
             };
             Self {
                 win,
@@ -206,32 +204,48 @@ impl Panel {
         self.view.ivars().scene.replace(scene);
         self.view.setNeedsDisplay(true);
     }
-    pub fn show(&self, focus: bool, search: bool) {
+    pub fn show(&self, focus: bool) {
         unsafe {
-            if let Some(f) = &self.field {
-                let _: () = msg_send![&**f,setHidden:!search];
-                if search {
-                    let _: () = msg_send![&**f,setFrame:rect(r(44.,10.,self.frame.w-62.,23.))];
-                    let _: () = msg_send![&**f,setStringValue:&*ns("")];
-                }
-            }
             if focus {
                 let _: () =
                     msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
-                if search {
-                    let _: bool =
-                        msg_send![&*self.win,makeFirstResponder:&**self.field.as_ref().unwrap()];
-                } else {
-                    let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
-                }
+                let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
             } else {
+                let _: () = msg_send![&*self.win, orderFrontRegardless];
+            }
+        }
+    }
+    /// Keep a single field editor through the Start -> Search transition.
+    /// Moving the field preserves marked text and the input method's selection.
+    pub fn edit(&self, frame: Rect, fresh: bool) {
+        unsafe {
+            let _: () = msg_send![&*self.field,setFrame:rect(frame)];
+            if fresh {
+                let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
+                let _: () = msg_send![&*self.field,setHidden:false];
+            }
+            if fresh || !self.key() {
+                let _: () =
+                    msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
+                let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.field];
+            }
+        }
+    }
+    pub fn finish_editing(&self) {
+        unsafe {
+            let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
+            let _: () = msg_send![&*self.field,setHidden:true];
+            let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
+            if self.key() && !self.view.ivars().popup {
+                // Return keyboard focus to the previous application without activating TenBar.
+                let _: () = msg_send![&*self.win,orderOut:std::ptr::null::<AnyObject>()];
                 let _: () = msg_send![&*self.win, orderFrontRegardless];
             }
         }
     }
     pub fn text(&self) -> String {
         unsafe {
-            let text: Retained<NSString> = msg_send![&**self.field.as_ref().unwrap(), stringValue];
+            let text: Retained<NSString> = msg_send![&*self.field, stringValue];
             text.to_string()
         }
     }

@@ -71,6 +71,19 @@ pub fn open_url(s: &str) -> bool {
         url.is_some_and(|u| msg_send![&*workspace(),openURL:&*u])
     }
 }
+pub fn place(name: &str) -> bool {
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let dir = Path::new(&home).join(name);
+    if !dir.is_dir() {
+        return false;
+    }
+    unsafe {
+        let url: Id = msg_send![class!(NSURL),fileURLWithPath:&*ns(&dir.to_string_lossy())];
+        msg_send![&*workspace(),openURL:&*url]
+    }
+}
 pub fn launch(path: &str, new: bool) -> bool {
     if !path.ends_with(".app") || !Path::new(path).is_dir() {
         return false;
@@ -87,7 +100,9 @@ pub fn launch(path: &str, new: bool) -> bool {
     }
 }
 pub fn icon(path: &str) -> Id {
-    unsafe { msg_send![&*workspace(), iconForFile:&*ns(path)] }
+    let resolved = Path::new(path).canonicalize().ok();
+    let actual = resolved.as_deref().and_then(Path::to_str).unwrap_or(path);
+    unsafe { msg_send![&*workspace(), iconForFile:&*ns(actual)] }
 }
 fn process_path(obj: &AnyObject) -> Option<String> {
     unsafe {

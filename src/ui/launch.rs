@@ -1,0 +1,822 @@
+//! Start and Search share the system field editor, even while entering marked
+//! Japanese text. Only the menu content changes when typing starts.
+use super::{Bar, Fly, Hit};
+use crate::{
+    mac, menu,
+    paint::{BLUE, Scene, Theme, WHITE},
+};
+use std::time::{Duration, Instant};
+use tenbar::{
+    launcher::{self, GRID, HEADINGS, RAIL, ROW, Row},
+    layout::{Item, Rect, r},
+    model::{self, App},
+};
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    #[default]
+    All,
+    Apps,
+    Places,
+    Settings,
+}
+impl Category {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "すべて",
+            Self::Apps => "アプリ",
+            Self::Places => "フォルダー",
+            Self::Settings => "設定",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Entry {
+    name: String,
+    section: Category,
+    action: Hit,
+    glyph: &'static str,
+}
+impl Entry {
+    fn app(a: &App) -> Self {
+        Self {
+            name: a.name.clone(),
+            section: Category::Apps,
+            action: Hit::Launch(a.path.clone()),
+            glyph: "",
+        }
+    }
+    fn icon(&self, bar: &mut Bar, s: &mut Scene, b: Rect, t: &Theme) {
+        if let Hit::Launch(path) = &self.action {
+            s.image(b, bar.icon(path))
+        } else {
+            s.glyph(self.glyph, b.inset(b.w * 0.17), t.fg)
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Launcher {
+    pub index: Vec<Row>,
+    pub alphabet: bool,
+    pub rail: bool,
+    rail_since: Option<Instant>,
+    pub keyboard: bool,
+    pub category: Category,
+    pub from_start: bool,
+    pub drag_target: Option<usize>,
+    pub tile_offset: usize,
+    pub recent: Vec<String>,
+    found: Vec<Entry>,
+    pub top: usize,
+}
+
+impl Bar {
+    pub(super) fn note_active(&mut self, pid: i32) {
+        if let Some(a) = self.running.iter().find(|a| a.pid == pid) {
+            self.launcher.recent.retain(|p| *p != a.path);
+            self.launcher.recent.insert(0, a.path.clone());
+            self.launcher.recent.truncate(6);
+        }
+    }
+    pub(super) fn prepare_launcher(&mut self) -> (f64, f64) {
+        if self.scanned.elapsed().as_secs() >= 60 && !self.demo {
+            self.catalog = mac::catalog();
+            self.scanned = Instant::now();
+        }
+        let recent = std::mem::take(&mut self.launcher.recent);
+        self.launcher = Launcher {
+            recent,
+            ..Launcher::default()
+        };
+        self.query.clear();
+        if self.fly == Fly::Start {
+            self.launcher.index = launcher::index(&self.catalog);
+            let width = if self.config.tiles.is_empty() {
+                GRID
+            } else {
+                launcher::MENU_WIDTH
+            };
+            (width, launcher::MENU_HEIGHT)
+        } else {
+            self.find();
+            (818., 668.)
+        }
+    }
+    pub(crate) fn search_box(&self) -> Option<Rect> {
+        self.cells
+            .iter()
+            .find_map(|(item, b)| (*item == Item::Search && b.w >= 130.).then_some(*b))
+    }
+    pub(super) fn show_editor(&self, fresh: bool) {
+        if self.demo {
+            return;
+        }
+        // When the search box is collapsed, the field moves to the bottom
+        // of the flyout. The idle Start menu has no visible search line.
+        let hidden = self.fly == Fly::Start;
+        if let Some(b) = self.search_box() {
+            self.bar.edit(
+                b.at(40., if hidden { b.h + 4. } else { 10. }, b.w - 56., 23.),
+                fresh,
+            );
+        } else {
+            let p = self.pop.frame;
+            self.pop.edit(
+                r(
+                    40.,
+                    if hidden { p.h + 4. } else { p.h - 30. },
+                    p.w - 56.,
+                    23.,
+                ),
+                fresh,
+            );
+        }
+    }
+    pub(super) fn end_editor(&self) {
+        if self.demo {
+            return;
+        }
+        if self.search_box().is_some() {
+            self.bar.finish_editing()
+        } else {
+            self.pop.finish_editing()
+        }
+    }
+    pub(super) fn type_search(&mut self, text: String) {
+        if self.fly == Fly::Start && !text.is_empty() {
+            self.fly = Fly::Search;
+            self.anchor = Some(Item::Search);
+            self.launcher.from_start = true;
+            self.position(818., 668.);
+            self.show_editor(false);
+        }
+        if self.fly == Fly::Search {
+            self.query = text;
+            self.find();
+            self.draw_popup();
+            self.draw_bar();
+        }
+    }
+    pub(super) fn search(&mut self) {
+        self.switch(Fly::Search, Item::Search)
+    }
+    fn find(&mut self) {
+        self.offset = 0;
+        self.selected = 0;
+        self.hot = None;
+        self.launcher.keyboard = false;
+        self.launcher.top = 0;
+        let raw = self.query.trim().to_lowercase();
+        let section = self.launcher.category;
+        let mut results = Vec::new();
+        if section == Category::All && raw.is_empty() {
+            // Local-only. No indexing of documents or storage of search history.
+            for path in self
+                .config
+                .pins
+                .iter()
+                .chain(&self.config.tiles)
+                .chain(&self.launcher.recent)
+            {
+                if let Some(a) = self
+                    .catalog
+                    .iter()
+                    .chain(&self.apps)
+                    .find(|a| a.path == *path)
+                    && !results
+                        .iter()
+                        .any(|e: &Entry| matches!(&e.action,Hit::Launch(p) if p==path))
+                {
+                    results.push(Entry::app(a));
+                }
+                if results.len() == 5 {
+                    break;
+                }
+            }
+            self.launcher.top = results.len();
+            for path in &self.launcher.recent {
+                if let Some(a) = self
+                    .running
+                    .iter()
+                    .chain(&self.catalog)
+                    .find(|a| a.path == *path)
+                {
+                    results.push(Entry::app(a));
+                }
+            }
+        } else {
+            if matches!(section, Category::All | Category::Apps) {
+                results.extend(model::search(&self.catalog, &raw).iter().map(Entry::app))
+            }
+            for (kind, name, aliases, symbol, action) in shortcuts() {
+                if (section == Category::All || section == kind)
+                    && (name.to_lowercase().contains(&raw) || aliases.contains(&raw))
+                {
+                    results.push(Entry {
+                        name: name.into(),
+                        section: kind,
+                        glyph: symbol,
+                        action,
+                    });
+                }
+            }
+            if !raw.is_empty() {
+                results.sort_by_key(|e| e.name.to_lowercase() != raw);
+            }
+        }
+        self.launcher.found = results;
+    }
+    fn home_search(&self) -> bool {
+        self.query.trim().is_empty() && self.launcher.category == Category::All
+    }
+    pub(super) fn search_rows(&self) -> usize {
+        if self.home_search() {
+            return self.launcher.found.len().max(1);
+        }
+        let extra = if self.search_box().is_some() { 0. } else { 40. };
+        (((self.pop.frame.h - 108. - extra) / 52.).floor() as usize).max(1)
+    }
+    pub(super) fn launch_length(&self) -> usize {
+        if self.fly == Fly::Start {
+            self.launcher.index.len()
+        } else {
+            self.launcher.found.len()
+        }
+    }
+    pub(super) fn step_launcher(&mut self, reverse: bool) {
+        let n = self.launch_length();
+        if n == 0 {
+            return;
+        }
+        let mut next = if !self.launcher.keyboard && self.fly == Fly::Start {
+            if reverse { n - 1 } else { self.offset }
+        } else {
+            (self.selected + if reverse { n - 1 } else { 1 }) % n
+        };
+        if self.fly == Fly::Start {
+            self.launcher.alphabet = false;
+            self.launcher.rail = false;
+            while matches!(self.launcher.index[next], Row::Header(_)) {
+                next = (next + if reverse { n - 1 } else { 1 }) % n;
+            }
+        }
+        self.launcher.keyboard = true;
+        self.selected = next;
+        if next < self.offset {
+            self.offset = next.saturating_sub(1);
+        }
+        if next >= self.offset + self.rows() {
+            self.offset = next + 1 - self.rows();
+        }
+        self.draw_popup();
+    }
+    pub(super) fn choose_result(&mut self) {
+        if self.fly == Fly::Search {
+            if let Some(e) = self.launcher.found.get(self.selected) {
+                self.action(e.action.clone(), false);
+            }
+        } else if let Some(Row::App(i)) = self.launcher.index.get(self.selected) {
+            self.action(Hit::Launch(self.catalog[*i].path.clone()), false);
+        }
+    }
+    pub(super) fn choose_category(&mut self, c: Category) {
+        self.launcher.category = c;
+        self.find();
+        self.draw_popup();
+        self.show_editor(false);
+    }
+    pub(super) fn letter(&mut self, letter: char) {
+        if self.launcher.alphabet
+            && let Some(i) = self
+                .launcher
+                .index
+                .iter()
+                .position(|r| *r == Row::Header(letter))
+        {
+            self.offset = i.min(self.launch_length().saturating_sub(self.rows()));
+            self.selected = i + 1;
+        }
+        self.launcher.keyboard = false;
+        self.launcher.alphabet = !self.launcher.alphabet;
+        self.draw_popup()
+    }
+    pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
+        if self.fly != Fly::Start {
+            return;
+        }
+        if self.pop.frame.contains(x, y)
+            && x - self.pop.frame.x < if self.launcher.rail { 256. } else { RAIL }
+        {
+            let since = self.launcher.rail_since.get_or_insert_with(Instant::now);
+            if !self.launcher.rail && since.elapsed() >= Duration::from_millis(460) {
+                self.launcher.rail = true;
+                self.draw_popup();
+            }
+        } else {
+            self.launcher.rail_since = None;
+            if self.launcher.rail {
+                self.launcher.rail = false;
+                self.draw_popup();
+            }
+        }
+    }
+    pub(crate) fn start_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
+        let light = self.config.light;
+        let panel = if light { 0xe8eef2 } else { 0x233039 };
+        let hover = if light { 0xd3dce2 } else { 0x425059 };
+        let tile = if light { 0xf9fbfc } else { 0x3a464e };
+        s.fill(r(0., 0., w, h), panel);
+        if self.launcher.alphabet {
+            let height = ((h - 30.) / 10.).min(55.).floor();
+            for (i, c) in HEADINGS.chars().enumerate() {
+                let b = r(
+                    RAIL + 8. + (i % 4) as f64 * 62.,
+                    12. + (i / 4) as f64 * height,
+                    60.,
+                    height - 2.,
+                );
+                let available = self.launcher.index.contains(&Row::Header(c));
+                if available && self.hit(Hit::Letter(c), b) {
+                    s.fill(b, hover);
+                }
+                s.center(
+                    b,
+                    c.to_string(),
+                    if available {
+                        t.accent
+                    } else if light {
+                        0x85898d
+                    } else {
+                        0x82919b
+                    },
+                    21.,
+                );
+            }
+        } else {
+            for j in 0..self.rows() {
+                let i = self.offset + j;
+                let Some(row) = self.launcher.index.get(i).copied() else {
+                    break;
+                };
+                let b = r(54., 6. + j as f64 * ROW, 251., ROW);
+                match row {
+                    Row::Header(c) => {
+                        if self.hit(Hit::Letter(c), b) {
+                            s.fill(b, hover)
+                        }
+                        s.center(b.at(6., 0., 32., ROW), c.to_string(), t.fg, 13.);
+                    }
+                    Row::App(k) => {
+                        let app = self.catalog[k].clone();
+                        let on = self.hit(Hit::Launch(app.path.clone()), b);
+                        if on || self.launcher.keyboard && self.selected == i {
+                            s.fill(b, hover);
+                        }
+                        if self.launcher.keyboard && self.selected == i {
+                            s.border(b, t.fg, 1.)
+                        }
+                        s.image(b.at(7., 3., 30., 30.), self.icon(&app.path));
+                        s.text(b.at(42., 0., b.w - 48., ROW), app.name, t.fg, 13.);
+                    }
+                }
+            }
+            let total = self.launcher.index.len();
+            if total > self.rows() {
+                let span = h - 22.;
+                let len = (span * self.rows() as f64 / total as f64).max(28.);
+                let y = 11. + (span - len) * self.offset as f64 / (total - self.rows()) as f64;
+                s.fill(
+                    r(315., y.floor(), 2., len.floor()),
+                    if light { 0x788188 } else { 0xb2babf },
+                );
+            }
+        }
+        if w > GRID {
+            let rows = launcher::tile_rows(h);
+            let start = self.launcher.tile_offset * 3;
+            let clipped = self.config.tiles.len().div_ceil(3) > rows;
+            let mut y = 8.;
+            for row in 0..rows {
+                let index = start + row * 3;
+                if index >= self.config.tiles.len() {
+                    break;
+                }
+                if row == 0 || index == 6 {
+                    let title = if index < 6 {
+                        "仕事効率化"
+                    } else {
+                        "探る"
+                    };
+                    s.text(r(GRID, y, 242., 36.), title, t.fg, 13.);
+                    if clipped && row == 0 {
+                        for (d, x, g) in [(-1, GRID + 246., "tray"), (1, GRID + 278., "down")] {
+                            let b = r(x, y, 30., 34.);
+                            if self.hit(Hit::Tiles(d), b) {
+                                s.fill(b, hover)
+                            }
+                            s.glyph(g, b.center(13., 13.), t.fg);
+                        }
+                    }
+                    y += 40.;
+                }
+                for col in 0..3 {
+                    let i = index + col;
+                    let Some(path) = self.config.tiles.get(i).cloned() else {
+                        break;
+                    };
+                    let b = r(GRID + col as f64 * 104., y, 100., 100.);
+                    let app = self
+                        .catalog
+                        .iter()
+                        .chain(&self.apps)
+                        .find(|a| a.path == path);
+                    let title = app.map(|a| a.name.clone()).unwrap_or_else(|| {
+                        std::path::Path::new(&path)
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into()
+                    });
+                    let on = self.hit(Hit::Tile(i, path.clone()), b);
+                    s.fill(b, if on { hover } else { tile });
+                    if self.launcher.drag_target == Some(i) {
+                        s.border(b, t.accent, 3.);
+                    } else if on {
+                        s.border(b, if light { 0x8a9aa6 } else { 0x899197 }, 2.);
+                    }
+                    let icon = b.at(30., 29., 40., 40.);
+                    s.image(icon, self.icon(&path));
+                    s.text(b.at(7., 76., 88., 23.), title, t.fg, 12.);
+                }
+                y += 104.;
+            }
+        }
+        let rail_width = if self.launcher.rail { 256. } else { RAIL };
+        if self.launcher.rail {
+            s.fill(
+                r(0., 0., rail_width, h),
+                if light { 0xf4f7f9 } else { 0x293843 },
+            );
+            s.fill(
+                r(rail_width, 0., 1., h),
+                if light { 0xcbd4da } else { 0x1f2c35 },
+            );
+            self.hits.retain(|(_, b)| b.x >= rail_width);
+        }
+        let rows = [
+            (4., "menu", "スタート", Hit::Rail),
+            (
+                h - 240.,
+                "account",
+                "アカウント",
+                Hit::Url(menu::ACCOUNT_URL),
+            ),
+            (
+                h - 192.,
+                "document",
+                "ドキュメント",
+                Hit::Place("Documents"),
+            ),
+            (h - 144., "picture", "ピクチャ", Hit::Place("Pictures")),
+            (h - 96., "settings", "設定", Hit::Url(menu::SYSTEM_URL)),
+            (h - 48., "power", "電源", Hit::Power),
+        ];
+        for (y, glyph, label, action) in rows {
+            if y < 0. {
+                continue;
+            }
+            let b = r(0., y, rail_width, RAIL);
+            if self.hit(action, b) {
+                s.fill(b, hover)
+            }
+            let size = if glyph == "account" { 20. } else { 16. };
+            s.glyph(glyph, b.at(0., 0., RAIL, RAIL).center(size, size), t.fg);
+            if self.launcher.rail {
+                s.text(b.at(54., 0., 190., RAIL), label, t.fg, 14.);
+            }
+        }
+    }
+    pub(crate) fn search_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
+        let light = self.config.light;
+        let body = if light { 0xf3f5f6 } else { 0x2e3e47 };
+        let header = if light { 0xe7edf0 } else { 0x22323c };
+        let tile = if light { WHITE } else { 0x415059 };
+        let hover = if light { 0xdbe5ec } else { 0x54646e };
+        let selected = if light { 0xcce8ff } else { 0x365c79 };
+        let home = self.home_search();
+        let compact = self.search_box().is_none();
+        let bottom = if compact { h - 40. } else { h };
+        s.fill(r(0., 0., w, h), body);
+        s.fill(r(0., 0., w, 54.), header);
+        let mut x = 14.;
+        for c in [
+            Category::All,
+            Category::Apps,
+            Category::Places,
+            Category::Settings,
+        ] {
+            let active = c == self.launcher.category;
+            let b = r(x, 0., if c == Category::Places { 98. } else { 68. }, 54.);
+            if self.hit(Hit::Category(c), b) {
+                s.fill(b, hover)
+            }
+            s.center(b, c.label(), t.fg, 14.);
+            if active {
+                s.fill(b.at(0., 50., b.w, 4.), t.accent)
+            }
+            x += b.w;
+        }
+        let account = r(w - 98., 4., 40., 44.);
+        if self.hit(Hit::Url(menu::ACCOUNT_URL), account) {
+            s.fill(account, hover)
+        }
+        s.glyph("account", account.center(19., 19.), t.fg);
+        let more = r(w - 52., 4., 44., 44.);
+        if self.hit(Hit::Settings, more) {
+            s.fill(more, hover)
+        }
+        s.center(more, "···", t.fg, 23.);
+        if home {
+            s.heading(r(26., 70., w - 52., 40.), "上位のアプリ", t.fg, 13.);
+            let tw = ((w - 52. - 32.) / 5.).floor();
+            for i in 0..self.launcher.top {
+                let entry = self.launcher.found[i].clone();
+                let b = r(26. + (tw + 8.) * i as f64, 116., tw, 96.);
+                let over = self.hit(entry.action.clone(), b);
+                s.fill(b, if over { hover } else { tile });
+                if self.launcher.keyboard && self.selected == i {
+                    s.border(b, t.accent, 2.);
+                }
+                entry.icon(self, s, b.at(0., 10., tw, 44.).center(40., 40.), t);
+                s.center(b.at(6., 53., tw - 12., 30.), entry.name, t.fg, 14.);
+            }
+            s.heading(
+                r(26., 237., w - 52., 40.),
+                "最近のアクティビティ",
+                t.fg,
+                13.,
+            );
+            if self.launcher.found.len() == self.launcher.top {
+                s.text(
+                    r(26., 292., w - 52., 36.),
+                    "ここに最近使ったアプリが表示されます",
+                    t.hint,
+                    13.,
+                );
+            }
+            for i in self.launcher.top..self.launcher.found.len() {
+                let entry = self.launcher.found[i].clone();
+                let b = r(
+                    26.,
+                    284. + (i - self.launcher.top) as f64 * 56.,
+                    w - 52.,
+                    56.,
+                );
+                if b.y + b.h > bottom - 86. {
+                    break;
+                }
+                let over = self.hit(entry.action.clone(), b);
+                if over {
+                    s.fill(b, hover);
+                }
+                if self.launcher.keyboard && self.selected == i {
+                    s.border(b, t.accent, 2.);
+                }
+                s.fill(b.at(0., 0., b.w, 1.), t.line);
+                entry.icon(self, s, b.at(14., 9., 38., 38.), t);
+                s.text(b.at(64., 0., b.w * 0.54 - 64., b.h), entry.name, t.fg, 14.);
+                s.text(b.at(b.w * 0.58, 0., b.w * 0.4, b.h), "アプリ", t.hint, 13.);
+            }
+            if bottom >= 450. {
+                s.heading(
+                    r(26., bottom - 81., w - 52., 30.),
+                    "クイック検索",
+                    t.fg,
+                    13.,
+                );
+                for (i, (name, symbol, action)) in [
+                    ("ダウンロード", "folder", Hit::Place("Downloads")),
+                    ("システム設定", "settings", Hit::Url(menu::SYSTEM_URL)),
+                    ("タスク バー", "start", Hit::Settings),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let b = r(26. + i as f64 * 146., bottom - 48., 138., 36.);
+                    let over = self.hit(action, b);
+                    s.fill(b, if over { hover } else { tile });
+                    s.glyph(symbol, b.at(10., 10., 16., 16.), t.fg);
+                    s.text(b.at(34., 0., b.w - 40., b.h), name, t.fg, 13.);
+                }
+            }
+        } else if self.launcher.found.is_empty() {
+            s.glyph("search", r(w / 2. - 18., bottom * 0.40, 36., 36.), t.hint);
+            s.center(
+                r(30., bottom * 0.40 + 50., w - 60., 42.),
+                "検索結果が見つかりません",
+                t.fg,
+                17.,
+            );
+        } else {
+            let split = (w * 0.46).floor();
+            s.heading(
+                r(20., 60., split - 32., 39.),
+                if self.offset == 0 && !self.query.is_empty() {
+                    "最も一致する検索結果"
+                } else {
+                    "検索結果"
+                },
+                t.fg,
+                13.,
+            );
+            for j in 0..self.search_rows() {
+                let i = j + self.offset;
+                let Some(entry) = self.launcher.found.get(i).cloned() else {
+                    break;
+                };
+                let b = r(0., 100. + 52. * j as f64, split, 52.);
+                let over = self.hit(entry.action.clone(), b);
+                if self.selected == i {
+                    s.fill(b, selected);
+                    s.fill(b.at(0., 0., 3., b.h), t.accent);
+                } else if over {
+                    s.fill(b, hover)
+                }
+                entry.icon(self, s, b.at(16., 7., 38., 38.), t);
+                s.text(
+                    b.at(66., 6., b.w - 106., 22.),
+                    entry.name,
+                    best_text(t, light, self.selected == i),
+                    14.,
+                );
+                s.text(
+                    b.at(66., 26., b.w - 106., 20.),
+                    entry.section.label(),
+                    t.hint,
+                    12.,
+                );
+                if self.selected == i {
+                    s.glyph("right", b.at(b.w - 26., 19., 14., 14.), t.fg);
+                }
+            }
+            let b = r(split + 10., 68., w - split - 25., bottom - 84.);
+            s.fill(b, tile);
+            if let Some(entry) = self.launcher.found.get(self.selected).cloned() {
+                entry.icon(self, s, b.at(0., 24., b.w, 78.).center(72., 72.), t);
+                s.center(b.at(18., 112., b.w - 36., 30.), entry.name, t.fg, 19.);
+                s.center(
+                    b.at(18., 143., b.w - 36., 23.),
+                    entry.section.label(),
+                    t.hint,
+                    13.,
+                );
+                s.fill(b.at(18., 188., b.w - 36., 1.), t.line);
+                let mut actions = vec![("開く", "open", entry.action.clone())];
+                if let Hit::Launch(path) = entry.action {
+                    for (tile, pinned) in [
+                        (true, self.config.tiles.contains(&path)),
+                        (false, self.config.pins.contains(&path)),
+                    ] {
+                        let title = match (tile, pinned) {
+                            (true, true) => "スタートからピン留めを外す",
+                            (true, false) => "スタートにピン留めする",
+                            (false, true) => "タスク バーからピン留めを外す",
+                            (false, false) => "タスク バーにピン留めする",
+                        };
+                        actions.push((title, "pin", Hit::Pin(path.clone(), tile)));
+                    }
+                }
+                for (i, (name, glyph, hit)) in actions.into_iter().enumerate() {
+                    let row = b.at(8., 204. + i as f64 * 42., b.w - 16., 42.);
+                    if row.y + row.h > b.y + b.h {
+                        break;
+                    }
+                    if self.hit(hit, row) {
+                        s.fill(row, hover)
+                    }
+                    s.glyph(glyph, row.at(16., 13., 16., 16.), t.fg);
+                    s.text(row.at(46., 0., row.w - 52., row.h), name, t.fg, 14.);
+                }
+            }
+        }
+        if compact {
+            let b = r(0., bottom, w, 40.);
+            s.fill(b, WHITE);
+            s.border(b, BLUE, 2.);
+            s.glyph("search", b.at(12., 11., 18., 18.), 0x151515);
+            if self.demo || self.query.is_empty() {
+                s.text(
+                    b.at(43., 0., b.w - 54., 40.),
+                    if self.query.is_empty() {
+                        "ここに入力して検索"
+                    } else {
+                        &self.query
+                    },
+                    0x333333,
+                    14.,
+                );
+            }
+        }
+    }
+}
+fn best_text(t: &Theme, light: bool, selected: bool) -> u32 {
+    if light && selected { 0x003657 } else { t.fg }
+}
+fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 13] {
+    use Category::{Places, Settings};
+    [
+        (
+            Places,
+            "ドキュメント",
+            "書類 documents",
+            "document",
+            Hit::Place("Documents"),
+        ),
+        (
+            Places,
+            "ダウンロード",
+            "downloads",
+            "folder",
+            Hit::Place("Downloads"),
+        ),
+        (
+            Places,
+            "デスクトップ",
+            "desktop",
+            "view",
+            Hit::Place("Desktop"),
+        ),
+        (
+            Places,
+            "ピクチャ",
+            "写真 pictures",
+            "picture",
+            Hit::Place("Pictures"),
+        ),
+        (
+            Places,
+            "ミュージック",
+            "音楽 music",
+            "folder",
+            Hit::Place("Music"),
+        ),
+        (
+            Places,
+            "ビデオ",
+            "ムービー movies videos",
+            "folder",
+            Hit::Place("Movies"),
+        ),
+        (
+            Settings,
+            "タスク バーの設定",
+            "taskbar tenbar タスクバー",
+            "start",
+            Hit::Settings,
+        ),
+        (
+            Settings,
+            "システム設定",
+            "settings 環境設定",
+            "settings",
+            Hit::Url(menu::SYSTEM_URL),
+        ),
+        (
+            Settings,
+            "ネットワーク",
+            "wifi wi-fi インターネット",
+            "network",
+            Hit::Url(menu::WIFI_URL),
+        ),
+        (
+            Settings,
+            "サウンド",
+            "音量 audio volume",
+            "sound",
+            Hit::Url(menu::SOUND_URL),
+        ),
+        (
+            Settings,
+            "通知",
+            "アクション センター notifications",
+            "actions",
+            Hit::Url(menu::NOTIFY_URL),
+        ),
+        (
+            Settings,
+            "アカウント",
+            "ユーザー accounts",
+            "account",
+            Hit::Url(menu::ACCOUNT_URL),
+        ),
+        (
+            Settings,
+            "Bluetooth",
+            "ブルートゥース",
+            "bluetooth",
+            Hit::Url(menu::BT_URL),
+        ),
+    ]
+}

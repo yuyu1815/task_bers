@@ -1,3 +1,4 @@
+mod launch;
 use crate::{
     Event, Pointer,
     keys::{self, Key},
@@ -7,6 +8,7 @@ use crate::{
     sound,
     windows::{self, Preview, Window},
 };
+use launch::{Category, Launcher};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -24,6 +26,7 @@ pub enum Fly {
     None,
     Tip,
     Start,
+    Search,
     Preview,
     Calendar,
     Actions,
@@ -58,7 +61,12 @@ pub enum Hit {
     Quit,
     Start,
     Desktop,
-    AllApps,
+    Letter(char),
+    Rail,
+    Tile(usize, String),
+    Category(Category),
+    Place(&'static str),
+    Pin(String, bool),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OptionKey {
@@ -110,7 +118,7 @@ pub struct Bar {
     pub selected: usize,
     pub offset: usize,
     pub month: i32,
-    pub tile_page: usize,
+    pub launcher: Launcher,
     pub menu_commands: Vec<Command>,
     pub jump: Vec<crate::panel::OptionRow>,
     pub jump_app: Option<App>,
@@ -199,7 +207,7 @@ impl Bar {
             selected: 0,
             offset: 0,
             month: 0,
-            tile_page: 0,
+            launcher: Launcher::default(),
             menu_commands: vec![],
             jump: vec![],
             jump_app: None,
@@ -247,7 +255,8 @@ impl Bar {
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(self.config.win_combos);
         self.draw_bar();
-        self.bar.show(false, false);
+        self.note_active(self.active);
+        self.bar.show(false);
     }
     pub fn icon(&mut self, path: &str) -> Id {
         self.icons
@@ -299,6 +308,9 @@ impl Bar {
     }
     pub fn dismiss(&mut self) {
         if self.fly != Fly::None {
+            if matches!(self.fly, Fly::Start | Fly::Search) {
+                self.end_editor();
+            }
             self.pop.hide();
             if self.icons.len() > 48 {
                 self.icons.retain(|p, _| {
@@ -323,7 +335,7 @@ impl Bar {
     fn position(&mut self, w: f64, h: f64) {
         let b = self.bar.frame;
         let v = self.config.edge.vertical();
-        let panel = layout::popup(
+        let mut panel = layout::popup(
             self.config.edge,
             b,
             self.screen,
@@ -332,6 +344,12 @@ impl Bar {
             h.min(self.screen.h - if v { 0. } else { b.h }),
             self.fly == Fly::Start,
         );
+        if self.fly == Fly::Search && !v {
+            let start = b.x + self.cell(Item::Search).x;
+            panel.x = start
+                .min(self.screen.x + self.screen.w - panel.w)
+                .max(self.screen.x);
+        }
         self.pop.set(panel);
     }
     pub fn open(&mut self, fly: Fly, item: Item, focus: bool) {
@@ -346,7 +364,7 @@ impl Bar {
         self.offset = 0;
         self.selected = 0;
         self.month = 0;
-        self.tile_page = 0;
+
         self.opened = Instant::now();
         let (w, h) = match fly {
             Fly::None => return,
@@ -354,15 +372,7 @@ impl Bar {
                 (self.tip.chars().count() as f64 * 13. + 20.).clamp(60., 600.),
                 30.,
             ),
-            Fly::Start => {
-                if self.scanned.elapsed().as_secs() >= 60 {
-                    self.catalog = mac::catalog();
-                    self.scanned = Instant::now()
-                }
-                self.query.clear();
-                self.results = self.catalog.clone();
-                (658., 568.)
-            }
+            Fly::Start | Fly::Search => self.prepare_launcher(),
             Fly::Preview => {
                 let n = self.card_count();
                 (
@@ -412,7 +422,11 @@ impl Bar {
         self.draw_popup();
         self.draw_bar();
         if !self.demo {
-            self.pop.show(focus, fly == Fly::Start)
+            let editing = matches!(fly, Fly::Start | Fly::Search);
+            self.pop.show(focus && !editing);
+            if editing {
+                self.show_editor(true)
+            }
         }
     }
     pub fn switch(&mut self, fly: Fly, item: Item) {
@@ -428,7 +442,11 @@ impl Bar {
         self.open(Fly::Tip, self.hover.unwrap_or(Item::Start), false)
     }
     pub fn start(&mut self) {
-        self.switch(Fly::Start, Item::Start)
+        if self.fly == Fly::Search {
+            self.dismiss()
+        } else {
+            self.switch(Fly::Start, Item::Start)
+        }
     }
     fn showing_desktop(&self) -> bool {
         !self.desktop.is_empty() || !self.minimized.is_empty()
@@ -581,7 +599,8 @@ impl Bar {
     }
     fn activate_item(&mut self, item: Item, new: bool, ctrl: bool) {
         match item {
-            Item::Start | Item::Search => self.start(),
+            Item::Start => self.start(),
+            Item::Search => self.search(),
             Item::View => self.switch(Fly::View, item),
             Item::App(index) => self.app_click(index, new, ctrl),
             Item::Clock => self.switch(Fly::Calendar, item),
@@ -703,6 +722,7 @@ impl Bar {
                 }
             }
         }
+        self.hover_rail(x, y);
         if self.fly == Fly::None
             && !self.hover_done
             && self.down.is_none()
@@ -737,6 +757,7 @@ impl Bar {
             }
         } else if self.fly != Fly::None
             && !self.pop.key()
+            && !(matches!(self.fly, Fly::Start | Fly::Search) && self.bar.key())
             && self.opened.elapsed().as_millis() > 300
         {
             self.dismiss()
@@ -761,6 +782,7 @@ impl Bar {
                 || (self.config.seconds && time.second != self.time.second);
             self.time = time;
             if front != self.active {
+                self.note_active(front);
                 self.check_permissions = now - Duration::from_secs(3)
             }
             self.active = front;
@@ -817,13 +839,16 @@ impl Bar {
     pub fn rows(&self) -> usize {
         let h = self.pop.frame.h;
         match self.fly {
-            Fly::Start => (((h - 94.) / 38.).floor() as usize).max(1),
+            Fly::Start => (((h - 8.) / tenbar::launcher::ROW).floor() as usize).max(1),
+            Fly::Search => self.search_rows(),
             Fly::Preview => self.card_count().max(1),
             _ => (((h - 74.) / 42.).round() as usize).max(1),
         }
     }
     fn scroll(&mut self, amount: i32) {
-        let length = if self.fly == Fly::Preview {
+        let length = if matches!(self.fly, Fly::Start | Fly::Search) {
+            self.launch_length()
+        } else if self.fly == Fly::Preview {
             self.cards.len()
         } else {
             self.results.len()
@@ -842,6 +867,10 @@ impl Bar {
         self.draw_popup();
     }
     fn step(&mut self, reverse: bool) {
+        if matches!(self.fly, Fly::Start | Fly::Search) {
+            self.step_launcher(reverse);
+            return;
+        }
         if self.fly == Fly::Jump {
             let n = self.jump.len();
             for _ in 0..n {
@@ -876,9 +905,19 @@ impl Bar {
     }
     fn keyboard(&mut self, code: u16) {
         match code {
+            53 if self.fly == Fly::Search && self.launcher.from_start => {
+                self.dismiss();
+                self.start()
+            }
+            53 if self.fly == Fly::Start && (self.launcher.alphabet || self.launcher.rail) => {
+                self.launcher.alphabet = false;
+                self.launcher.rail = false;
+                self.draw_popup()
+            }
             53 => self.dismiss(),
             123 | 126 => self.step(true),
             124 | 125 | 48 => self.step(false),
+            36 | 76 if matches!(self.fly, Fly::Start | Fly::Search) => self.choose_result(),
             36 | 76 => {
                 if self.fly == Fly::Jump {
                     self.action(Hit::Menu(self.selected), false)
@@ -894,7 +933,7 @@ impl Bar {
     fn key(&mut self, key: Key) {
         match key {
             Key::Start => self.start(),
-            Key::Search => self.start(),
+            Key::Search => self.search(),
             Key::Number(i, new) => {
                 if i < self.config.pins.len() {
                     self.app_click(i, new, true)
@@ -918,7 +957,7 @@ impl Bar {
     }
     pub fn action(&mut self, hit: Hit, new: bool) {
         match hit {
-            Hit::Launch(path) => {
+            Hit::Launch(path) | Hit::Tile(_, path) => {
                 self.dismiss();
                 let app = self.running.iter().find(|a| a.path == path);
                 let ok = if !new && let Some(app) = app {
@@ -952,13 +991,17 @@ impl Bar {
             Hit::Settings => self.settings_menu(),
             Hit::Power => self.power_menu(),
             Hit::Tiles(n) => {
-                let step = ((self.pop.frame.w - 328.) / 3.).floor().max(1.);
-                let capacity = (((self.pop.frame.h - 96.) / step).floor() as usize).max(1) * 3;
-                let pages = self.config.tiles.len().div_ceil(capacity);
-                self.tile_page = self
-                    .tile_page
+                let max = self
+                    .config
+                    .tiles
+                    .len()
+                    .div_ceil(3)
+                    .saturating_sub(tenbar::launcher::tile_rows(self.pop.frame.h));
+                self.launcher.tile_offset = self
+                    .launcher
+                    .tile_offset
                     .saturating_add_signed(n as isize)
-                    .min(pages.saturating_sub(1));
+                    .min(max);
                 self.draw_popup()
             }
             Hit::Page(n) => self.scroll(n * self.rows() as i32),
@@ -1039,11 +1082,19 @@ impl Bar {
             Hit::Quit => self.quit(),
             Hit::Start => self.start(),
             Hit::Desktop => self.desktop(),
-            Hit::AllApps => {
-                self.offset = 0;
-                self.selected = 0;
+            Hit::Rail => {
+                self.launcher.rail = !self.launcher.rail;
                 self.draw_popup()
             }
+            Hit::Place(name) => {
+                self.dismiss();
+                if !mac::place(name) {
+                    self.message("フォルダーを開けませんでした")
+                }
+            }
+            Hit::Pin(path, tile) => self.command(Command::Pin(path, tile)),
+            Hit::Letter(c) => self.letter(c),
+            Hit::Category(c) => self.choose_category(c),
         }
     }
     pub fn quit(&mut self) {
@@ -1085,15 +1136,32 @@ impl Bar {
             Pointer::Drag => {
                 if self.popup_down == Some(Hit::Volume) {
                     self.volume(x)
+                } else if self.fly == Fly::Start
+                    && matches!(self.popup_down, Some(Hit::Launch(_) | Hit::Tile(_, _)))
+                {
+                    self.launcher.drag_target = match hit {
+                        Some(Hit::Tile(i, _)) => Some(i),
+                        _ => None,
+                    };
+                    self.draw_popup();
                 }
             }
             Pointer::Up => {
                 let (mx, my) = mac::mouse();
                 let down = self.popup_down.take();
+                self.launcher.drag_target = None;
                 if self.bar.frame.contains(mx, my)
-                    && let Some(Hit::Launch(path)) = &down
+                    && let Some(Hit::Launch(path) | Hit::Tile(_, path)) = &down
                 {
                     self.pin_drop(path.clone())
+                } else if self.fly == Fly::Start
+                    && down != hit
+                    && let Some(Hit::Launch(path) | Hit::Tile(_, path)) = &down
+                    && let Some(Hit::Tile(to, _)) = &hit
+                {
+                    tenbar::launcher::move_tile(&mut self.config.tiles, path.clone(), *to);
+                    self.save();
+                    self.start();
                 } else if down == hit
                     && let Some(h) = hit
                 {
@@ -1101,7 +1169,7 @@ impl Bar {
                 }
             }
             Pointer::Right => match hit {
-                Some(Hit::Launch(path)) => {
+                Some(Hit::Launch(path) | Hit::Tile(_, path)) => {
                     if let Some(a) = self
                         .running
                         .iter()
@@ -1122,19 +1190,24 @@ impl Bar {
             },
             Pointer::Middle => match hit {
                 Some(Hit::Card(i)) => self.action(Hit::Close(i), false),
-                Some(Hit::Launch(path)) => self.action(Hit::Launch(path), true),
+                Some(Hit::Launch(path) | Hit::Tile(_, path)) => {
+                    self.action(Hit::Launch(path), true)
+                }
                 _ => {}
             },
             Pointer::Wheel(d) => {
                 let step = if d > 0. { -1 } else { 1 };
                 match self.fly {
                     Fly::Calendar => self.action(Hit::Month(step), false),
-                    Fly::Start if x >= 310. && self.query.is_empty() => {
+                    Fly::Start if x >= tenbar::launcher::GRID => {
                         self.action(Hit::Tiles(step), false)
                     }
-                    Fly::Start | Fly::Overflow | Fly::View | Fly::Preview | Fly::Navigate => {
-                        self.scroll(step)
-                    }
+                    Fly::Start
+                    | Fly::Search
+                    | Fly::Overflow
+                    | Fly::View
+                    | Fly::Preview
+                    | Fly::Navigate => self.scroll(step),
                     _ => {}
                 }
             }
@@ -1246,12 +1319,13 @@ impl Bar {
                 }
             }
             Event::Text => {
-                if self.fly == Fly::Start {
-                    self.query = self.pop.text();
-                    self.offset = 0;
-                    self.selected = 0;
-                    self.results = model::search(&self.catalog, &self.query);
-                    self.draw_popup();
+                if matches!(self.fly, Fly::Start | Fly::Search) {
+                    let text = if self.search_box().is_some() {
+                        self.bar.text()
+                    } else {
+                        self.pop.text()
+                    };
+                    self.type_search(text);
                 }
             }
             Event::Mouse(pop, x, y, k, m) => {
@@ -1286,9 +1360,12 @@ pub fn snapshots() {
         second: 0,
     };
     bar.layout();
+    bar.note_active(102);
+    bar.note_active(100);
     bar.bar.snapshot("target/shots/bar.png");
     for (name, fly, item) in [
         ("start", Fly::Start, Item::Start),
+        ("discover", Fly::Search, Item::Search),
         ("actions", Fly::Actions, Item::Actions),
         ("calendar", Fly::Calendar, Item::Clock),
         ("view", Fly::View, Item::View),
@@ -1299,9 +1376,14 @@ pub fn snapshots() {
         bar.open(fly, item, false);
         bar.pop.snapshot(&format!("target/shots/{name}.png"));
         if fly == Fly::Start {
-            bar.query = "mail".into();
-            bar.results = model::search(&bar.catalog, &bar.query);
-            bar.draw_popup();
+            bar.action(Hit::Rail, false);
+            bar.pop.snapshot("target/shots/rail.png");
+            bar.action(Hit::Rail, false);
+            bar.letter('A');
+            bar.pop.snapshot("target/shots/alphabet.png");
+            bar.letter('C');
+            bar.type_search("電卓".into());
+            assert_eq!(bar.fly, Fly::Search);
             bar.pop.snapshot("target/shots/search.png");
         }
     }
@@ -1339,7 +1421,7 @@ pub fn check_capture() -> Result<(), String> {
     }
     let mut state = Bar::new(PathBuf::new(), true);
     state.open(Fly::Calendar, Item::Clock, false);
-    state.pop.show(false, false);
+    state.pop.show(false);
     state.pop.test_level();
     unsafe {
         let runloop: Id = objc2::msg_send![objc2::class!(NSRunLoop), mainRunLoop];

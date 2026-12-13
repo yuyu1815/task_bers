@@ -48,12 +48,18 @@ impl Bar {
                         s.border(b, if open { BLUE } else { 0x9c9c9c }, 2.)
                     }
                     s.glyph("search", b.at(13., 11., 18., 18.), 0x232323);
-                    s.text(
-                        b.at(43., 0., b.w - 48., b.h),
-                        "ここに入力して検索",
-                        0x474747,
-                        14.,
-                    );
+                    if self.demo || self.fly != Fly::Search || self.query.is_empty() {
+                        s.text(
+                            b.at(43., 0., b.w - 48., b.h),
+                            if self.fly == Fly::Search && !self.query.is_empty() {
+                                &self.query
+                            } else {
+                                "ここに入力して検索"
+                            },
+                            0x474747,
+                            14.,
+                        );
+                    }
                 }
                 Search => s.glyph("search", b.center(18., 18.), t.fg),
                 View => s.glyph("view", b.center(21., 21.), t.fg),
@@ -171,7 +177,7 @@ impl Bar {
         }
         s
     }
-    fn hit(&mut self, hit: Hit, b: Rect) -> bool {
+    pub(crate) fn hit(&mut self, hit: Hit, b: Rect) -> bool {
         let on = self.hot.as_ref() == Some(&hit);
         self.hits.push((hit, b));
         on
@@ -194,6 +200,7 @@ impl Bar {
                 s.center(full, &self.tip, 0x101010, 12.)
             }
             Fly::Start => self.start_scene(&mut s, &t, w, h),
+            Fly::Search => self.search_scene(&mut s, &t, w, h),
             Fly::Calendar => self.calendar_scene(&mut s, &t, w),
             Fly::Preview => self.preview_scene(&mut s, &t, w, h),
             Fly::Actions => self.actions_scene(&mut s, &t, w, h),
@@ -336,7 +343,7 @@ impl Bar {
             };
             let b = row.at(0., j as f64 * row.h, row.w, row.h);
             let over = self.hit(Hit::Launch(app.path.clone()), b);
-            let selected = self.selected == i && (self.fly != Fly::Start || !self.query.is_empty());
+            let selected = self.selected == i;
             if over || selected {
                 s.fill(b, if selected { BLUE } else { t.hover })
             }
@@ -353,150 +360,6 @@ impl Bar {
         }
         if self.results.is_empty() {
             s.text(row.inset(6.), "該当するアプリはありません", t.hint, 13.)
-        }
-    }
-    fn start_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
-        s.fill(r(0., 0., w, 42.), WHITE);
-        s.border(r(0., 0., w, 42.), BLUE, 2.);
-        s.glyph("search", r(14., 12., 18., 18.), 0x161616);
-        if self.demo {
-            s.text(
-                r(44., 0., w - 56., 42.),
-                if self.query.is_empty() {
-                    "ここに入力して検索"
-                } else {
-                    &self.query
-                },
-                0x555555,
-                15.,
-            )
-        }
-        for (y, glyph, hit) in [
-            (46., "menu", Hit::AllApps),
-            (h - 96., "settings", Hit::Settings),
-            (h - 48., "power", Hit::Power),
-        ] {
-            let b = r(0., y, 48., 48.);
-            if self.hit(hit, b) {
-                s.fill(b, t.hover)
-            }
-            s.glyph(glyph, b.center(17., 17.), t.fg)
-        }
-        let search = !self.query.is_empty();
-        let left = if w < 520. { w - 60. } else { 236. };
-        s.text(
-            r(60., 50., left, 32.),
-            if search {
-                "検索結果"
-            } else {
-                "すべてのアプリ"
-            },
-            t.fg,
-            13.,
-        );
-        self.list_scene(s, t, r(52., 82., left, 38.));
-        let n = self.results.len();
-        if n > self.rows() {
-            let total = (h - 94.).max(10.);
-            let track = total * self.rows() as f64 / n as f64;
-            s.fill(
-                r(
-                    54. + left,
-                    82. + self.offset as f64 * total / n as f64,
-                    2.,
-                    track,
-                ),
-                t.hint,
-            );
-            for (x, d, icon) in [(left - 10., -1, "tray"), (left + 20., 1, "down")] {
-                let b = r(x, 50., 28., 30.);
-                if self.hit(Hit::Page(d), b) {
-                    s.fill(b, t.hover)
-                }
-                s.glyph(icon, b.center(13., 13.), t.fg)
-            }
-        }
-        if w < 520. {
-            return;
-        }
-        let x = 310.;
-        if search {
-            if let Some(a) = self.results.get(self.selected).cloned() {
-                let b = r(x, 88., w - x - 22., 244.);
-                s.fill(b, t.hover);
-                s.image(b.at((b.w - 84.) / 2., 26., 84., 84.), self.icon(&a.path));
-                s.center(b.at(12., 114., b.w - 24., 42.), &a.name, t.fg, 18.);
-                let open = b.at(24., 176., b.w - 48., 42.);
-                let over = self.hit(Hit::Launch(a.path), open);
-                s.fill(open, if over { 0x148ee6 } else { BLUE });
-                s.center(open, "開く   ↵", WHITE, 14.);
-            }
-        } else {
-            s.text(r(x, 50., w - x - 12., 32.), "ピン留め済み", t.fg, 13.);
-            let step = ((w - x - 18.) / 3.).floor();
-            let size = step - 4.;
-            let capacity = (((h - 96.) / step).floor() as usize).max(1) * 3;
-            let pages = self.config.tiles.len().div_ceil(capacity);
-            if pages > 1 {
-                s.center(
-                    r(w - 140., 50., 58., 30.),
-                    format!("{} / {}", self.tile_page + 1, pages),
-                    t.hint,
-                    12.,
-                );
-                for (x, d, icon) in [(w - 78., -1, "tray"), (w - 48., 1, "down")] {
-                    let b = r(x, 50., 28., 30.);
-                    if self.hit(Hit::Tiles(d), b) {
-                        s.fill(b, t.hover)
-                    }
-                    s.glyph(icon, b.center(13., 13.), t.fg);
-                }
-            }
-            for (i, path) in self
-                .config
-                .tiles
-                .clone()
-                .into_iter()
-                .skip(self.tile_page * capacity)
-                .take(capacity)
-                .enumerate()
-            {
-                let b = r(
-                    x + (i % 3) as f64 * step,
-                    86. + (i / 3) as f64 * step,
-                    size,
-                    size,
-                );
-                if b.y + size > h - 14. {
-                    break;
-                }
-                let over = self.hit(Hit::Launch(path.clone()), b);
-                let name = self
-                    .catalog
-                    .iter()
-                    .chain(&self.apps)
-                    .find(|a| a.path == path)
-                    .map(|a| a.name.clone())
-                    .unwrap_or_else(|| {
-                        std::path::Path::new(&path)
-                            .file_stem()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    });
-                let base = [
-                    0x0067b8, 0x0078d7, 0x085b99, 0x0078d7, 0x005a9e, 0x126cb2, 0x0067b8, 0x126cb2,
-                    0x0078d7,
-                ][i % 9];
-                s.fill(b, base);
-                if over {
-                    s.border(b, 0xafd5f1, 2.)
-                }
-                let sz = (size * 0.52).round().min(56.);
-                let icon = b.center(sz, sz);
-                s.image(icon.at(0., -6., sz, sz), self.icon(&path));
-                s.text(b.at(8., size - 24., size - 15., 22.), name, WHITE, 11.5);
-            }
         }
     }
     fn preview_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {

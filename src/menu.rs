@@ -13,6 +13,7 @@ pub const SOUND_URL: &str = "x-apple.systempreferences:com.apple.Sound-Settings.
 pub const WIFI_URL: &str = "x-apple.systempreferences:com.apple.wifi-settings-extension";
 pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+pub const ACCOUNT_URL: &str = "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension";
 pub const SYSTEM_URL: &str = "x-apple.systempreferences:";
 pub const INPUT_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
