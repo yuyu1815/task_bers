@@ -28,6 +28,23 @@ pub fn snapshots() {
     bar.note_active(102);
     bar.note_active(100);
     bar.bar.snapshot("target/shots/bar.png");
+    let mut slots = bar
+        .cells
+        .iter()
+        .map(|(_, b)| (b.x as i32, b.w as i32))
+        .collect::<Vec<_>>();
+    slots.sort();
+    std::fs::write(
+        "target/shots/buttons.json",
+        serde_json::to_vec(&slots).unwrap(),
+    )
+    .unwrap();
+    let mut tray = Panel::new(true);
+    let mut scene = Scene::default();
+    scene.detail(0., 0., r(945., 0., 255., 40.), bar.bar.illustration());
+    tray.set(r(0., 0., 255., 40.));
+    tray.update(scene);
+    tray.snapshot("target/shots/right.png");
     bar.key(Key::Step(false));
     assert_eq!(bar.anchor, Some(Item::App(0)));
     bar.keyboard(124);
@@ -100,6 +117,11 @@ pub fn snapshots() {
     bar.pop.snapshot("target/shots/winx.png");
     bar.settings_menu();
     bar.pop.snapshot("target/shots/settings.png");
+    for _ in 0..5 {
+        bar.menu_key(125);
+    }
+    bar.menu_key(124);
+    bar.menu.snapshot_child("target/shots/shortcuts.png");
     bar.dismiss();
     bar.config.edge = Edge::Left;
     bar.config.light = true;

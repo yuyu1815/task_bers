@@ -98,6 +98,10 @@ pub struct Menu {
     dwell: Option<(usize, Instant)>,
 }
 impl Menu {
+    pub(crate) fn snapshot_child(&self, file: &str) {
+        assert!(self.parent.is_some());
+        self.child.as_ref().unwrap().snapshot(file);
+    }
     pub fn reset(&mut self) {
         self.close_child();
         self.rows.clear();

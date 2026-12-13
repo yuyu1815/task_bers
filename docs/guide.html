@@ -2,43 +2,53 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
 <title>TenBar ｜ 図で見る操作ガイド</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light;--blue:#0069bb;--ink:#11263b;--muted:#53697a}
 body{font:15px/1.7 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;color:var(--ink);margin:0;background:#f2f6fa}
-main{max-width:1264px;margin:0 auto;padding:26px 32px}
+main{max-width:1264px;margin:0 auto;padding:17px 32px}
 header,nav,.logo,.actions,.legend,.keys{display:flex;align-items:center;gap:10px}
-header{justify-content:space-between;margin-bottom:20px}
+header{justify-content:space-between;margin-bottom:12px}
 .logo{font-weight:750;letter-spacing:-.6px;font-size:25px}
 .mark{display:grid;grid-template-columns:1fr 1fr;gap:2px;width:23px;height:23px;transform:skewY(-6deg)}
 .mark i{background:#0877cc}
 h1{font-size:16px;letter-spacing:.4px;margin:0 0 0 10px;font-weight:550;color:#435a70}
 .demo{font-size:12px;letter-spacing:.5px;color:var(--muted)}
-nav{gap:0;justify-content:space-between;overflow:auto;scrollbar-width:thin;background:#fff;border-bottom:1px solid #dbe5ee}
+.groups{display:grid;grid-template-columns:repeat(4,1fr);background:#1f3b54;color:#d5e7f5}
+.groups button{padding:9px 6px;font-weight:590;border-bottom:3px solid transparent}
+.groups button[aria-pressed=true]{color:white;background:#006ebd;border-color:#47b7fe}
+.groups button:hover{background:#005c9d}
+nav{gap:0;justify-content:flex-start;overflow:auto;scrollbar-width:thin;background:#fff;border-bottom:1px solid #dbe5ee}
 button{cursor:pointer;font:inherit;color:inherit;background:none;border:0}
-nav button{padding:16px 14px 13px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--muted);font-weight:550}
+nav button{padding:10px clamp(11px,1.4vw,24px) 8px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--muted);font-weight:550}
 nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue)}
 nav button:hover,.next:hover{background:#eff6fd}
 nav small{margin-right:10px;color:#7595af;font-variant-numeric:tabular-nums}
-.stage{position:relative;min-height:550px;background:#fff;display:grid;grid-template-columns:58% 42%;align-items:stretch}
-.screen{background:linear-gradient(133deg,#25496f,#376b9e 46%,#12345a);display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;overflow:hidden;min-height:500px}
+.stage{position:relative;background:#fff;display:grid;grid-template-columns:minmax(0,58%) minmax(0,42%);align-items:stretch}
+.screen{--room:clamp(390px,calc(100vh - 300px),570px);padding:24px 0;background:linear-gradient(133deg,#25496f,#376b9e 46%,#12345a);display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;overflow:hidden;min-height:calc(var(--room) + 48px)}
 .screen:before,.screen:after{content:"";position:absolute;width:105%;aspect-ratio:1;transform:rotate(45deg);border:1px solid #7abfff40;top:-10%;left:-44%;background:#36628a55}
 .screen:after{left:42%;top:30%;background:#2c5d8d55}
-.shot{position:relative;z-index:1;max-width:92%;box-shadow:0 14px 48px #00182c66;line-height:0}
-.shot img{width:100%;max-height:506px;object-fit:contain}
-.target{position:absolute;border:3px solid #ffc845;box-shadow:0 0 0 2px #18253390;pointer-events:none}
+.shot{width:min(90%,calc(var(--ratio) * var(--room)),var(--cap));position:relative;z-index:1;box-shadow:0 14px 48px #00182c66;line-height:0;padding:0;cursor:zoom-in}
+.shot img{width:100%;display:block;height:auto}
+.target{position:absolute;outline:3px solid #ffc845;box-shadow:0 0 0 5px #18253390;pointer-events:none}
+dialog{border:0;padding:0;background:#12283b;max-width:97vw;max-height:96vh;color:white;box-shadow:0 18px 60px #0b203d80}
+dialog::backdrop{background:#0a1828bb}
+dialog img{display:block;max-width:95vw;max-height:calc(92vh - 48px);margin:auto}
+dialog button{float:right;display:block;padding:10px 15px}
+dialog button:hover{background:#aa2734}
+.zoom-hint{position:absolute;right:14px;bottom:9px;font-size:11px;line-height:1.4;color:#d4efff}
 .target:after{content:"";position:absolute;right:-12px;bottom:-9px;width:11px;height:11px;background:#ffc845;border-radius:50%;border:3px solid #fff}
-.explain{padding:36px clamp(20px,3.3vw,50px);display:flex;flex-direction:column;justify-content:center}
+.explain{padding:21px clamp(20px,3.2vw,46px);display:flex;flex-direction:column;justify-content:center}
 .page{color:#0068b3;font-weight:650;font-size:12px;letter-spacing:1px}
 h2{font-size:clamp(23px,2.4vw,32px);letter-spacing:-1px;line-height:1.38;margin:12px 0 16px}
-.keys{flex-wrap:wrap;gap:7px;color:var(--muted);font-size:14px;margin:0 0 18px}
+.keys{flex-wrap:wrap;gap:7px;color:var(--muted);font-size:14px;margin:0 0 8px}
 kbd{background:#f5f8fa;border:1px solid #b8c8d7;border-bottom-width:3px;border-radius:6px;font-family:inherit;font-weight:600;line-height:1.4;padding:4px 12px;color:var(--ink)}
 ol{list-style:none;padding:0;margin:0;counter-reset:step}
-li{display:flex;align-items:flex-start;column-gap:12px;margin:11px 0;font-size:15px;line-height:1.72}
+li{display:flex;align-items:flex-start;column-gap:12px;margin:9px 0;font-size:15px;line-height:1.72}
 li:before{content:counter(step);counter-increment:step;background:#e9f3ff;color:#006abb;flex:none;font-weight:650;text-align:center;width:25px;height:25px;line-height:25px;border-radius:50%;font-size:13px}
-.note{font-size:13px;color:var(--muted);margin:13px 0 18px;border-left:3px solid #c6dced;padding-left:13px}
+.note{font-size:13px;color:var(--muted);margin:6px 0 15px;border-left:3px solid #c6dced;padding-left:13px}
 .actions{justify-content:space-between}
 .actions button{color:var(--blue);font-size:14px;font-weight:600;padding:6px 4px}
 .actions .next{padding:8px 13px;border:1px solid #d1dfeb;border-radius:4px}
@@ -47,77 +57,169 @@ li:before{content:counter(step);counter-increment:step;background:#e9f3ff;color:
 .bar button{line-height:1;position:absolute;top:0;height:100%}
 .bar button:hover,.bar button.on{outline:3px solid #ffc845;outline-offset:-3px;background:#ffc84518}
 button:focus-visible{outline:3px solid #568cef;outline-offset:-3px}
-.legend{justify-content:center;color:var(--muted);font-size:13px;padding:16px 0;flex-wrap:wrap}
+.legend{justify-content:center;color:var(--muted);font-size:13px;padding:9px 0;flex-wrap:wrap}
 .legend i{width:13px;height:13px;border:2px solid #edae00}
 footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:12px;border-top:1px solid #d7e2eb;padding:14px 0}
+@media(min-width:861px) and (max-height:915px){
+main{padding-top:10px;padding-bottom:0}footer{display:none}header{margin-bottom:6px}
+.screen{--room:clamp(338px,calc(100vh - 294px),565px)}
+.explain{padding-block:17px}li{margin:7px 0;line-height:1.62}
+}
+@media(min-width:861px) and (max-width:1080px){
+main{padding-inline:14px}.stage{grid-template-columns:minmax(0,55%) minmax(0,45%)}
+.explain{padding:14px 20px}li{font-size:14px}h2{margin-block:7px 12px}.keys{margin-bottom:2px}
+}
+@media(min-width:861px) and (max-height:720px){
+.legend{display:none}.explain{padding-block:12px}.keys{margin-bottom:0}
+h2{margin-block:5px 8px;font-size:23px}li{margin:6px 0;font-size:14px}.note{margin-bottom:7px}
+.screen{--room:clamp(295px,calc(100vh - 253px),460px)}
+}
 @media(max-width:860px){
-main{padding:16px 12px}.demo{display:none}.stage{grid-template-columns:1fr}.screen{min-height:300px;padding:22px}.shot img{max-height:410px}.explain{padding:22px}.shot{max-width:100%}h1{font-size:12px}.bar{overflow:hidden}
+main{padding:16px 12px}.demo{display:none}.stage{grid-template-columns:1fr}.screen{--room:380px;min-height:235px;padding:25px 12px 32px}.groups button{font-size:12px}.groups{grid-template-columns:repeat(2,1fr)}.explain{padding:22px}.shot{max-width:100%}h1{font-size:12px}nav{display:grid;grid-template-columns:repeat(3,1fr);font-size:12px}
+nav button{padding:8px 0}nav small{display:none}.bar-scroll{max-width:100%;overflow:auto}.bar{min-width:780px}
+
 }
 </style>
 <main>
 <header><div class="logo"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>TenBar<h1>図で見る操作ガイド</h1></div><span class="demo">操作見本　•　この画面では Mac の設定は変わりません</span></header>
-<nav aria-label="使い方を選択"></nav>
+<div class="groups" aria-label="分類"></div>
+<nav role="tablist" aria-label="使い方を選択"></nav>
 <div class="stage">
- <div class="screen"><div class="shot"><img id="picture" alt=""><div class="target"></div></div></div>
+ <div class="screen"><button class="shot" aria-label="見本の画像を拡大"><img id="picture" alt=""><span class="target"></span></button><span class="zoom-hint">図をクリックで拡大</span></div>
  <section class="explain" aria-live="polite"><div class="page" id="page"></div><h2></h2><div class="keys"></div><ol></ol><p class="note"></p><div class="actions"><button id="back">← 前へ</button><button class="next" id="next"></button></div></section>
 </div>
-<div class="bar"><img src="bar.png" alt="左からスタート、検索、タスクビュー、アプリ。右端に時計、吹き出し、デスクトップ表示。"></div>
-<div class="legend"><i></i> 黄色い枠が操作する場所です。見本のバーや上の項目をクリックして切り替えられます。</div>
+<div class="bar-scroll"><div class="bar"><img src="bar.png" alt="左からスタート、検索、タスクビュー、アプリ。右端に時計、吹き出し、デスクトップ表示。"></div></div>
+<div class="legend"><i></i> 黄色の枠が操作する場所です。バーをクリックするか、キーボードの ← → で移動できます。</div>
 <footer><span>TenBar　｜　macOS 14 以降</span><span>設定を開くには、バーの何もない場所を右クリック</span></footer>
 </main>
+<dialog aria-label="見本を拡大"><button>閉じる　×</button><img alt=""></dialog>
 <script>
+const groups=[['開く・探す',0],['アプリの操作',5],['配置・切り替え',10],['右端・設定',15]];
+const sizes={start:[648,638],actions:[396,760],search:[818,708],alphabet:[648,638],rail:[648,638],
+ hover:[468,178],peek:[1200,800],jump:[298,283],settings:[298,760],shortcuts:[298,410],
+ selected:[360,456],view:[1200,760],tray:[272,202],sound:[344,118],right:[255,40],winx:[298,368]};
 const pages=[
-['初期設定','最初に、右端の吹き出しを開く','actions',[2,16,96,37],['吹き出し','→','クイック設定'],
-['「Windows キー」をクリック。Mac の「入力監視」で TenBar をオンにすると、⌘ の単押しが使えます。','「アクセシビリティ」を許可すると、個別のウィンドウを最小化したり閉じたりできます。','「画面収録」はサムネイル用です。許可後、必要なら TenBar を終了して開き直します。'],
-'一覧にない場合は「＋」からホームの「アプリケーション」内の TenBar.app を選びます。ほかのアプリに対する許可は引き継がれません。'],
-['スタート','Windows キーを押して離す','start',[47,15,50,58],['⊞ Windows','または','⌘','→','スタート'],
-['左下のロゴをクリックするか、⌘ を単独で押して離します。','右のタイルを押すとアプリが開きます。左の一覧はホイールでスクロールできます。','もう一度 ⌘ を押すか、Esc で閉じます。'],
-'Ctrl ＋ Esc でも開けます。⌘ ＋ C などの組み合わせでスタートは開きません。'],
-['検索','アプリ名を入力して Enter','search',[.3,.4,99,7],['検索欄','→','mail','→','Enter'],
-['タスク バーの白い検索欄をクリックします。','名前の一部を入力します。「計算機」「電卓」「calc」も使えます。','↑ と ↓ で選んで Enter。Esc でキャンセルします。'],
-'アプリの検索に対応しています。ファイルやインターネットは検索しません。'],
-['ピン留め','よく使うアプリを固定する','jump',[2,30,96,24],['アプリを右クリック','→','ピン留め'],
-['起動中のアイコンやスタートのアプリ名を右クリックします。','「タスク バーにピン留めする」を選択。スタートのタイルは別に固定できます。','アイコンをドラッグして順番を入れ替えます。位置と順番は自動で保存されます。'],
-'見本は固定済みの状態です。固定を解除するときも同じ場所を選びます。Finder から .app をドロップする方法もあります。'],
-['プレビュー','アイコンの上で少し待つ','preview',[4,19,92,75],['カーソルを合わせる','→','約 0.4 秒'],
-['青い下線が起動中の目印です。アイコンにポインターを合わせます。','複数のウィンドウが並んだら、表示したいものをクリックします。','ウィンドウが 1 枚のときは、手前のアプリをクリックして最小化、もう一度で復元できます。'],
-'見本は画面収録がオフの状態です。個別操作にはアクセシビリティが必要です。許可なしではアプリ単位で隠す・再表示を行います。'],
-['終了','通常終了と強制終了を選ぶ','jump',[2,72,96,27],['アプリを右クリック','→','アプリを終了'],
-['ウィンドウだけ閉じるときはプレビューの × を押します。','アプリごと閉じるときは「アプリを終了」を選びます。','反応がなく通常終了できない場合に限り、赤い「強制終了…」を選びます。'],
-'強制終了すると未保存の変更が失われます。確認画面のアプリ名を必ず確認してください。'],
-['配置・保存','バーを好きな辺に置く','actions',[34,83,32,15],['バーの空白を右クリック','→','画面上の位置'],
-['上下左右から設置場所を選びます。ディスプレイも変更できます。','「タスク バーを固定する」を外すと、空白をつかんで画面端にドラッグできます。','自動非表示をオンにすると、ポインターを端に戻したときだけ現れます。'],
-'フルスクリーン時は標準でバーが隠れます。ログイン時の自動起動は吹き出しから設定できます。以前のバーと同時に起動すると重なります。'],
-['時計・右端','時計とデスクトップを使う','calendar',[5,25,90,11],['時計','→','カレンダー'],
-['日付か時計を押すとカレンダーが開きます。矢印で月を切り替えます。','今日の日付に戻るには上部の日付をクリックします。','バーのいちばん右の細い帯をクリックするとデスクトップが見えます。もう一度で元に戻ります。'],
-'右クリック → プレビュー →「端に合わせてデスクトップを表示」で、一時表示をオンにできます。'],
-['タスク ビュー','起動中のアプリを見渡す','view',[2,26,96,54],['検索の右のボタン','→','タスク ビュー'],
-['一覧からアプリをクリックして切り替えます。','矢印キーで移動し、Enter でも選択できます。','追加の Windows 風キーは、バーの右クリック →「Windows キー」から設定します。'],
-'追加キーは初期状態でオフです。有効にすると ⌘ ＋ S や ⌘ ＋ A も TenBar が優先します。'],
-['トレイ','設定や音量にすぐアクセス','tray',[3,21,94,77],['時計の左の ∧','→','トレイ'],
-['ネットワークやサウンドを選択すると macOS の該当設定を開きます。','スピーカーを押すと音量を調整できます。対応する機器でのみ操作できます。','TenBar を終了するには吹き出しを押して「終了」を選びます。'],
-'元の環境に戻すには TenBar を終了し、以前の Taskbar.app を開きます。Dock の設定は変更しません。']
+['スタート','⌘ を押して離す','start',[324,48,308,348],['⌘','または','Ctrl ＋ Esc'],
+['左下のロゴを押すか、⌘ を単独で押して離します。','右のタイルをクリックするとアプリが開きます。Tab で一覧、タイル、左の列へ移り、矢印と Enter でも選べます。','もう一度 ⌘ を押すか、Esc で閉じます。'],
+'まず試すなら Ctrl ＋ Esc。⌘ 単押しの設定は次の「許可」をご覧ください。'],
+['許可','⌘ 単押しを有効にする','actions',[16,93,364,63],['吹き出し','→','Windows キー'],
+['バーの右端にある吹き出しをクリックします。','「Windows キー」を押し、Mac の「入力監視」で TenBar をオンにします。','Mac に求められた場合は TenBar をいったん終了し、開き直します。'],
+'一覧にないときは「＋」からホームの「アプリケーション」にある TenBar.app を選択。アクセシビリティと画面収録の用途は「更新と権限」で確認できます。'],
+['検索','「電卓」と入力して起動する','search',[0,668,288,40],['⌘','→','電卓','→','Enter'],
+['スタートを開いて、そのまま文字を入力します。バーの検索欄からも始められます。','「計算機」「でんたく」「calc」でも見つかります。矢印の ↑ ↓ で候補を選び、Enter を押します。','Tab で検索先を切り替えます。スタートから検索した場合、Esc でスタートに戻れます。'],
+'検索対象はアプリと、用意したフォルダーや設定の項目です。検索履歴は保存しません。'],
+['頭文字','見出しを押して一覧を移動','alphabet',[54,11,248,550],['見出しの A','→','ま','→','メモ'],
+['アプリ一覧にある「A」などの見出しを押します。','青い文字から選ぶと、その行に移動します。たとえばメモは「ま」、漢字から始まる計算機は「他」です。','「最近追加されたもの」は30日以内のアプリを最大3件表示します。「展開」で続きを確認できます。'],
+'「最近追加されたもの」はバーの空白を右クリック →「検索」から非表示にもできます。'],
+['左メニュー','アイコンの意味を確かめる','rail',[0,398,256,240],['左上の ≡','→','設定'],
+['左上の三本線を押すか、左の列に少しポインターを置きます。','左下にアカウント、ドキュメント、ピクチャ、設定、電源が並びます。','目的の行を押すと、Mac の該当する場所やメニューを開きます。'],
+'左上の三本線をもう一度押すと、アイコンだけの表示に戻ります。'],
+['ピン留め','よく使うアプリを固定する','search',[399,358,390,40],['検索','→','タスク バーにピン留め'],
+['検索結果の右側で「タスク バーにピン留めする」を選びます。起動中のアイコンを右クリックする方法もあります。','スタートのタイルとタスクバーの固定は別々に選べます。','ドラッグで順番を調整します。スタートからバーへのドラッグや .app のドロップにも対応します。'],
+'並び順は自動保存されます。外すときは同じ場所で「ピン留めを外す」を選びます。'],
+['プレビュー','開いている窓を選ぶ','hover',[4,4,230,170],['アイコンに合わせる','→','約 0.4 秒'],
+['起動中のアプリには青い下線が付きます。アイコンの上で少し待ちます。','複数の窓が並んだら、見たい窓をクリック。グループを Ctrl ＋ クリックすると順に切り替わります。','窓が1枚なら、手前のアプリをクリックして最小化、もう一度で復元できます。'],
+'見本はガイド画面を使ったデモです。実際の窓の画像には画面収録、個別の窓の操作にはアクセシビリティが必要です。'],
+['拡大表示','窓を切り替える前に見る','peek',[179,586,224,168],['サムネイルに合わせる','→','約 0.4 秒'],
+['バーのアイコンからサムネイルへポインターを移動します。','サムネイルの上で待つと、その窓が大きく表示されます。後ろのアプリの選択状態は保たれます。','ポインターを外すと消えます。実際に切り替えるにはサムネイルをクリックします。'],
+'バーの空白を右クリック →「プレビュー」からオン・オフを切り替えられます。最小化中の窓や保護された内容は表示できないことがあります。'],
+['終了','窓を閉じる・アプリを終了','jump',[5,245,288,33],['アイコンを右クリック','→','アプリを終了'],
+['窓を1枚だけ閉じるには、プレビューの右上に出る × を押します。','アプリごと閉じるにはバーのアイコンを右クリックし、一番下の「アプリを終了」を押します。','保存の確認が出たら、そのアプリで内容を確認します。'],
+'一番下の「アプリを終了」は通常の終了操作です。強制終了には別の確認があります。'],
+['強制終了','反応しなくなったときだけ','jump',[5,132,288,35],['右クリック','→','強制終了…'],
+['まず「アプリを終了」で閉じられるか確認します。','反応しないときは赤字の「強制終了…」を選びます。','確認画面で対象のアプリ名を見てから実行します。迷ったら「キャンセル」で戻ります。'],
+'強制終了すると未保存の変更が失われます。Finder と TenBar 自身はこの操作の対象外です。'],
+['配置と保存','上下左右・画面を選ぶ','settings',[5,174,288,64],['バーの空白を右クリック','→','画面上の位置'],
+['「画面上の位置」で好きな辺へ、「ディスプレイ」で表示する画面へ移動します。','「タスク バーを固定する」を外すと、空白をつかんで画面の端にドラッグできます。位置は自動保存です。','バーが窓に重なるときは、自動非表示か「最大化した窓をバー内に収める」を選べます。'],
+'窓の調整は初期状態でオフです。アクセシビリティの許可と確認が必要で、調整後に手で動かした窓は元に戻しません。'],
+['キー割当','使うキーだけを選ぶ','shortcuts',[4,201,290,68],['右クリック','→','ショートカット'],
+['バーの空白の右クリックから、必要な組み合わせだけを有効にします。','⌘ ＋ T でアプリを順に選択。Shift を加えると逆順です。⌘ ＋ B で通知領域へ移ります。','白い枠が選択中のボタンです。矢印で移動、Enter で決定、Esc でキャンセルします。'],
+'追加キーは初期状態でオフです。オンにした組み合わせは Mac の保存、全選択、タブ操作などより優先されることがあります。'],
+['時計','日付・月・年を選ぶ','selected',[15,113,330,42],['時計','→','年月','→','年'],
+['時計をクリックします。青い塗りつぶしが今日、青い枠が選んだ日です。','年月の見出しを押すと月を一覧表示します。もう一度押すと年を選べます。','矢印やホイールで前後に移ります。上部の青い日付を押すと今日に戻ります。'],
+'時刻に秒を表示するには、バーの空白を右クリックして「時計に秒を表示」を選びます。'],
+['タスク ビュー','開いている窓を見渡す','view',[198,272,394,244],['検索の右のボタン','→','矢印','→','Enter'],
+['検索欄の右にある、窓が重なった形のボタンを押します。','切り替えたい窓をクリックします。矢印と Enter で選ぶこともできます。','窓が多いときは次のページへ進みます。Esc や余白のクリックで閉じます。'],
+'見本にはガイド画面を使用しています。実際に表示する窓の内容は、許可とアプリの状態によって変わります。'],
+['クイックメニュー','ロゴを右クリックする','winx',[5,6,288,166],['左下のロゴ','→','右クリック'],
+['スタートのロゴを右クリックします。','検索、タスク ビュー、カレンダー、デスクトップの表示にすぐ移れます。','下の段から Mac の設定、TenBar の設定や操作ガイドを開けます。'],
+'「ショートカット」で ⌘ ＋ X を有効にしても開けます。切り取りと同じ組み合わせなのでご注意ください。'],
+['トレイ','ネットワークと設定を開く','tray',[12,46,248,70],['時計の左の ∧','→','トレイ'],
+['∧ を押すと、よく使う設定が並びます。','Wi-Fi・Bluetooth・サウンドなどのボタンから Mac の設定を開けます。','バーのネットワークアイコンは現在の接続の種類を示します。クリックで接続状態が分かります。'],
+'「タスク バー」から TenBar の設定を開けます。バーの何もないところの右クリックでも開けます。'],
+['音量','スピーカーから音量を調整','sound',[12,56,283,45],['スピーカー','→','スライダー'],
+['バーのスピーカーを押します。','つまみを左右にドラッグして音量を調整します。左のスピーカーでミュートを切り替えられます。','バーのスピーカー上ではホイールでも調整できます。'],
+'HDMI など Mac 側で音量を変更できない機器では、外部機器側で調整してください。'],
+['日本語入力','入力ソースを切り替える','right',[80,0,32,40],['A または あ','→','入力ソース'],
+['時計の左の文字が、現在選ばれている入力ソースです。','文字をクリックして一覧を開きます。','日本語や英字など、Mac で有効にしている入力ソースから選べます。'],
+'小さい画面や縦配置で表示が省かれる場合があります。Mac の入力ソース設定から追加できます。'],
+['デスクトップ','細い帯を押して元に戻す','right',[248,0,7,40],['右端の細い帯','→','もう一度押す'],
+['吹き出しより右にある細い帯を押すと、作業中の窓が隠れます。','もう一度クリックすると元に戻ります。','一時表示にはバーを右クリック →「プレビュー」→「端に合わせてデスクトップを表示」を使います。'],
+'⌘ ＋ D でも使いたい場合は、ショートカットの「デスクトップ」を有効にします。'],
+['更新と権限','吹き出しで許可を確認する','actions',[16,93,364,191],['右端の吹き出し','→','許可を確認'],
+['入力監視は ⌘ 単押し、アクセシビリティは窓の操作、画面収録はサムネイルに使います。必要な項目だけ選びます。','同じ Mac で更新するときは同じ署名鍵とインストール先を使います。旧署名からの移行時には再許可が必要な場合があります。','ソースからビルドした場合は ./build status でも現在の許可と署名の一致を確認できます。'],
+'この画像は見本です。実際の状態は TenBar でご確認ください。右下の「終了」で TenBar を閉じられます。']
 ];
 const $=s=>document.querySelector(s);
-const slots=[[0,48,1],[48,284,2],[332,48,8],[380,50,3],[430,50,4],[480,50,5],[530,50,4],[580,417,6],[997,60,9],[1057,90,7],[1147,46,0],[1193,7,7]];
+const slots=[[0,48,0],[48,288,2],[336,48,13],[384,50,6],[434,50,5],[484,50,8],[534,50,7],[584,361,10],
+ [945,26,15],[971,24,15],[995,30,16],[1025,32,17],[1057,90,12],[1147,46,1],[1193,7,18]];
 let current=0;
-pages.forEach((p,i)=>{const btn=document.createElement('button');btn.innerHTML='<small>'+String(i+1).padStart(2,'0')+'</small>'+p[0];btn.onclick=()=>show(i);$('nav').append(btn)});
-slots.forEach(([x,w,i])=>{const b=document.createElement('button');b.style.cssText='left:'+x/12+'%;width:'+w/12+'%';b.title=pages[i][0];b.dataset.page=i;b.onclick=()=>show(i);$('.bar').append(b)});
+const pad=i=>String(i+1).padStart(2,'0');
+for(const [label,first] of groups) {
+ const button=document.createElement('button');
+ button.textContent=label;button.onclick=()=>show(first);$('.groups').append(button);
+}
+pages.forEach((p,i)=>{
+ const b=document.createElement('button');
+ b.setAttribute('role','tab');b.innerHTML='<small>'+pad(i)+'</small>'+p[0];
+ b.onclick=()=>show(i);$('nav').append(b);
+});
+for(const [x,w,i] of slots){
+ const b=document.createElement('button');
+ b.style.cssText='left:'+x/12+'%;width:'+w/12+'%';b.title=pages[i][0];b.setAttribute('aria-label',b.title);
+ b.dataset.page=i;b.onclick=()=>show(i);$('.bar').append(b);
+}
 function show(i){
  current=(i+pages.length)%pages.length;
  const [label,title,image,box,keys,items,note]=pages[current];
- document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-selected',j===current));
- document.querySelectorAll('.bar button').forEach(b=>b.classList.toggle('on',Number(b.dataset.page)===current));
+ const category=groups.findLastIndex(g=>current>=g[1]);
+ document.querySelectorAll('.groups button').forEach((b,j)=>b.setAttribute('aria-pressed',j===category));
+ document.querySelectorAll('nav button').forEach((b,j)=>{
+  b.hidden=j<groups[category][1]||j>=(groups[category+1]?.[1]??pages.length);
+  b.setAttribute('aria-selected',j===current);
+ });
+ const highlight=({3:0,4:0,9:8,11:10,14:0,19:1})[current]??current;
+ document.querySelectorAll('.bar button').forEach(b=>{
+  const active=Number(b.dataset.page)===highlight;
+  b.classList.toggle('on',active);
+  if(active&&$('.bar-scroll').scrollWidth>$('.bar-scroll').clientWidth)
+    $('.bar-scroll').scrollLeft=b.offsetLeft-$('.bar-scroll').clientWidth/2;
+ });
+ $('.bar img').src=current===11?'keyboard.png':'bar.png';
+ const [width,height]=sizes[image];
+ $('.shot').style.cssText='--ratio:'+width/height+';--cap:'+width*2+'px';
  $('#picture').src=image+'.png';$('#picture').alt=label+'の操作見本';
- $('.target').style.cssText='left:'+box[0]+'%;top:'+box[1]+'%;width:'+box[2]+'%;height:'+box[3]+'%';
- $('#page').textContent='STEP '+String(current+1).padStart(2,'0')+'　/　'+pages.length;
+ $('.target').style.cssText=['left','top','width','height'].map((name,j)=>name+':'+box[j]*100/(j%2?height:width)+'%').join(';');
+ $('#page').textContent='STEP '+pad(current)+'　/　'+pages.length;
  $('h2').textContent=title;$('.keys').innerHTML=keys.map((key,j)=>j%2?key:'<kbd>'+key+'</kbd>').join('');
  $('ol').innerHTML=items.map(text=>'<li><span>'+text+'</span></li>').join('');$('.note').textContent=note;
  $('#next').textContent=pages[(current+1)%pages.length][0]+'　→';
- $('nav button[aria-selected=true]').scrollIntoView({block:'nearest',inline:'nearest'});
+ if($('nav').scrollWidth>$('nav').clientWidth)
+   $('nav button[aria-selected=true]').scrollIntoView({block:'nearest',inline:'nearest'});
 }
+$('.shot').onclick=()=>{
+ $('dialog img').src=$('#picture').src;
+ $('dialog img').alt=$('#picture').alt;
+ $('dialog').showModal();
+};
+$('dialog').onclick=()=>$('dialog').close();
 $('#next').onclick=()=>show(current+1);$('#back').onclick=()=>show(current-1);
-document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')show(current+1);if(e.key==='ArrowLeft')show(current-1)});
+document.addEventListener('keydown',e=>{
+ if($('dialog').open||e.metaKey||e.ctrlKey||e.altKey) return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+  e.preventDefault();show(current+(e.key==='ArrowRight'?1:-1));
+ }
+});
 show(0);
 </script>
 </html>
