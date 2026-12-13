@@ -87,6 +87,7 @@ pub fn snapshots() {
             bar.pop.snapshot("target/shots/years.png");
         }
         if fly == Fly::Actions {
+            permission_guide(tray.illustration(), bar.pop.illustration());
             bar.action(Hit::Toggle(OptionKey::Expand), false);
             bar.pop.snapshot("target/shots/collapsed.png");
             bar.action(Hit::Toggle(OptionKey::Expand), false);
@@ -150,6 +151,69 @@ pub fn snapshots() {
     panel_checks(&mut bar);
     resize_checks(bar.time);
     start_resize_checks(&mut bar);
+}
+
+/// Use the real tray and permission row. The remaining instructions refer to
+/// System Settings, where the user must make the choice on their own Mac.
+fn permission_guide(tray: Id, actions: Id) {
+    let mut frame = Panel::new(true);
+    let mut s = Scene::default();
+    let page = r(0., 0., 1000., 342.);
+    let blue = 0x006cbb;
+    let ink = 0x102a42;
+    let dim = 0x37536a;
+    let yellow = 0xffc845;
+    s.fill(page, 0xf1f6fb);
+    s.fill(r(486., 27., 1., 219.), 0xcbdce9);
+    for (x, y, n, title) in [
+        (30., 28., "1", "右端の吹き出しを押す"),
+        (30., 145., "2", "「Windows キー」を押す"),
+        (523., 28., "3", "Mac の「入力監視」を開く"),
+    ] {
+        s.fill(r(x, y, 32., 32.), blue);
+        s.center(r(x, y, 32., 32.), n, WHITE, 19.);
+        s.heading(r(x + 48., y - 3., 392., 38.), title, ink, 22.);
+    }
+    s.image(r(78., 76., 255., 40.), tray);
+    s.border(r(280., 76., 46., 40.), yellow, 3.);
+    s.detail(78., 191., r(16., 93., 364., 63.), actions);
+    s.border(r(78., 191., 364., 63.), yellow, 3.);
+    s.heading(r(571., 70., 398., 50.), "TenBar をオンにする", blue, 30.);
+    s.text(
+        r(571., 136., 400., 32.),
+        "再起動を求められたら TenBar を開き直します。",
+        dim,
+        17.,
+    );
+    s.text(
+        r(571., 170., 400., 32.),
+        "一覧にない場合は「＋」から追加します。",
+        dim,
+        17.,
+    );
+    s.text(
+        r(571., 211., 400., 32.),
+        "ホーム → アプリケーション → TenBar.app",
+        ink,
+        17.,
+    );
+    s.fill(r(0., 280., 1000., 62.), 0x173955);
+    s.glyph("start", r(34., 301., 20., 20.), WHITE);
+    s.heading(
+        r(78., 290., 409., 42.),
+        "許可後　　⌘ を押して離す",
+        WHITE,
+        21.,
+    );
+    s.heading(
+        r(523., 290., 456., 42.),
+        "許可前でも　　Ctrl ＋ Esc で開く",
+        WHITE,
+        21.,
+    );
+    frame.set(page);
+    frame.update(s);
+    frame.snapshot("target/shots/permission.png");
 }
 
 /// Off-screen AppKit integration, including animation selectors and reflow
