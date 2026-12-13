@@ -33,3 +33,40 @@ echo 'PASS: missing certificate will not cause a silent key change'
 /usr/bin/codesign -fs - "$second"
 if same_identity "$first" "$second"; then exit 1; fi
 echo 'PASS: ad-hoc signature rejected'
+
+# Exercise the installer with a disposable home and the existing small
+# executable fixtures. No test writes to the user's installed application.
+sandbox="$sample/install test"
+dst="$sandbox/Applications/TenBar.app"
+settings="$sandbox/Library/Application Support/TenBar"
+mkdir -p "$sandbox/Applications" "$settings"
+echo 'unchanged' > "$settings/settings.json"
+install_sample() { HOME="$sandbox" ./scripts/install.sh "$@"; }
+ditto "$second" "$dst"
+if install_sample "$first"; then exit 1; fi
+same_identity "$second" "$dst"
+echo 'PASS: changed signing requirement blocked and old app intact'
+install_sample "$first" --migrate-signature
+same_identity "$first" "$dst"
+backup="$settings/Backups/TenBar-previous.zip"
+ditto -x -k "$backup" "$sample/restore"
+same_identity "$second" "$sample/restore/TenBar.app"
+echo 'PASS: explicit first migration and verified restorable archive'
+./scripts/sign.sh "$second"
+install_sample "$second"
+[[ "$(cd_hash "$dst")" == "$(cd_hash "$second")" ]]
+[[ "$(cat "$settings/settings.json")" == unchanged ]]
+echo 'PASS: subsequent normal update with changed binary and unchanged settings'
+if install_sample "$sample/other.app"; then exit 1; fi
+same_identity "$dst" "$first"
+mv "$dst" "$sandbox/real.app"
+ln -s "$sandbox/real.app" "$dst"
+if install_sample "$second" --migrate-signature; then exit 1; fi
+[[ -L "$dst" ]]
+unlink "$dst"
+mkdir -p "$dst/Contents"
+cp bundle/Info.plist "$dst/Contents/"
+/usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier example.unrelated' "$dst/Contents/Info.plist"
+if install_sample "$first" --migrate-signature; then exit 1; fi
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$dst/Contents/Info.plist")" == example.unrelated ]]
+echo 'PASS: foreign key, symlink and unrelated app protected'

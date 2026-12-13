@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 source scripts/cache.sh
-source scripts/identity.sh
 reserve=${TENBAR_FREE_MIB:-3072}
 [[ "$reserve" =~ ^[0-9]+$ ]] || { echo "TENBAR_FREE_MIB must be a number" >&2; exit 2; }
 mode=${1:-release}
@@ -17,7 +16,15 @@ if ! /usr/bin/shlock -p "$$" -f "$PWD/.work/build.lock"; then
     echo "Another TenBar build is running." >&2
     exit 1
 fi
-trap 'rm -f .work/build.lock' EXIT
+finish_build() {
+    local result=$?
+    if [[ $mode != clean ]] && low_space; then
+        clean_local || result=1
+    fi
+    rm -f .work/build.lock
+    exit "$result"
+}
+trap finish_build EXIT
 export CARGO_TARGET_DIR="$PWD/target"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 # Make release panic locations portable without overriding user flags.
@@ -41,7 +48,6 @@ if ! run_cargo 2>&1 | tee .work/build.log; then
         clean_local
         check_space
         if ! run_cargo; then
-            if low_space; then clean_local; fi
             exit 1
         fi
     else
@@ -51,39 +57,6 @@ fi
 if [[ $mode != check ]]; then
     ./scripts/package.sh
     if [[ $mode == install ]]; then
-        destination="$HOME/Applications/TenBar.app"
-        mkdir -p "$HOME/Applications"
-        if [[ -e "$destination" || -L "$destination" ]]; then
-            if [[ -L "$destination" ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")" != dev.yuyu1815.TenBar ]]; then
-                echo "Refusing to replace an unrelated app." >&2; exit 1
-            fi
-            if ! same_identity "$destination" dist/TenBar.app; then
-                if [[ ${2:-} != --migrate-signature ]]; then
-                    echo "Signature changed. Keeping your installed TenBar. To migrate once, use ./build install --migrate-signature" >&2
-                    exit 1
-                fi
-                echo "Migrating TenBar's identity. macOS may ask for permissions again."
-            fi
-            if pgrep -x TenBar >/dev/null; then
-                echo "Quit TenBar before updating." >&2; exit 1
-            fi
-        fi
-        next=$(mktemp -d "$HOME/Applications/.tenbar.XXXXXXXX")
-        ditto dist/TenBar.app "$next/TenBar.app"
-        codesign --verify --strict "$next/TenBar.app"
-        if [[ -d "$destination" ]]; then
-            backup="$HOME/Library/Application Support/TenBar/Backups"
-            mkdir -p "$backup"
-            ditto -c -k --norsrc --noextattr --keepParent "$destination" "$next/previous.zip"
-            mv -f "$next/previous.zip" "$backup/TenBar-previous.zip"
-            mv "$destination" "$next/previous.app"
-        fi
-        if ! mv "$next/TenBar.app" "$destination"; then
-            if [[ -d "$next/previous.app" ]]; then mv "$next/previous.app" "$destination"; fi
-            exit 1
-        fi
-        rm -rf "$next"
-        echo "Installed $destination"
+        ./scripts/install.sh dist/TenBar.app "${2:-}"
     fi
 fi
-if low_space; then clean_local; fi
