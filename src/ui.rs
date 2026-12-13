@@ -6,6 +6,7 @@ use crate::{
     menu::Command,
     panel::Panel,
     sound,
+    status::{Input, Network},
     windows::{self, Preview, Window},
 };
 use launch::{Category, Launcher};
@@ -128,6 +129,8 @@ pub struct Bar {
     pub capture: bool,
     pub login: isize,
     pub sound: Option<(f32, bool)>,
+    pub network: Network,
+    pub input: Input,
     pub failed_keys: Vec<Key>,
     pub desktop: Vec<App>,
     previous: i32,
@@ -216,7 +219,21 @@ impl Bar {
             ax: !demo && windows::trusted(),
             capture: !demo && windows::screen_access(),
             login: if demo { 0 } else { mac::login_status() },
-            sound: sound::read(),
+            sound: if demo {
+                Some((0.64, false))
+            } else {
+                sound::read()
+            },
+            network: if demo {
+                Network::Connected
+            } else {
+                Network::read()
+            },
+            input: if demo {
+                Input::default()
+            } else {
+                Input::current()
+            },
             failed_keys: vec![],
             desktop: vec![],
             previous: 0,
@@ -401,7 +418,9 @@ impl Bar {
                 (366., 486.)
             }
             Fly::Sound => {
-                self.sound = sound::read();
+                if !self.demo {
+                    self.sound = sound::read()
+                }
                 (344., 118.)
             }
             Fly::Tray => (272., 202.),
@@ -666,6 +685,8 @@ impl Bar {
             Item::Clock => self.switch(Fly::Calendar, item),
             Item::Actions => self.switch(Fly::Actions, item),
             Item::Sound => self.switch(Fly::Sound, item),
+            Item::Network => self.network_menu(),
+            Item::Language => self.input_menu(),
             Item::Tray => self.switch(Fly::Tray, item),
             Item::Overflow => self.switch(Fly::Overflow, item),
             Item::Desktop => self.desktop(),
@@ -705,7 +726,17 @@ impl Bar {
             Item::Actions => "クイック設定",
             Item::Desktop => "デスクトップの表示",
             Item::Tray => "隠れているインジケーターを表示します",
-            Item::Sound => "音量",
+            Item::Network => self.network.description(),
+            Item::Language => &self.input.name,
+            Item::Sound => {
+                self.tip = match self.sound {
+                    Some((_, true)) => "ミュート".into(),
+                    Some((v, false)) => format!("音量  {}%", (v * 100.).round()),
+                    None => "サウンド設定".into(),
+                };
+                self.open(Fly::Tip, item, false);
+                return;
+            }
             Item::Overflow => "その他のアプリ",
         }
         .to_string();
@@ -850,11 +881,21 @@ impl Bar {
             }
             let time = Date::now();
 
+            let network = Network::read();
+            let input = Input::current();
+            let volume = sound::read();
+            let sound_changed = volume != self.sound;
             let redraw = changed
+                || network != self.network
+                || self.input != input
+                || sound_changed
                 || self.active != front
                 || self.time.minute != time.minute
                 || (self.config.seconds && time.second != self.time.second);
             self.time = time;
+            self.sound = volume;
+            self.network = network;
+            self.input = input;
             if front != self.active {
                 self.note_active(front);
                 self.check_permissions = now - Duration::from_secs(3)
@@ -877,8 +918,7 @@ impl Bar {
             if self.fly == Fly::Calendar {
                 self.draw_popup()
             }
-            if self.fly == Fly::Sound && self.sound != sound::read() {
-                self.sound = sound::read();
+            if self.fly == Fly::Sound && sound_changed {
                 self.draw_popup()
             }
         }
@@ -1366,6 +1406,8 @@ impl Bar {
                     }
                 }
                 Some(Item::Start) => self.start_menu(),
+                Some(Item::Network) => self.action(Hit::Url(crate::menu::NET_URL), false),
+                Some(Item::Language) => self.action(Hit::Url(crate::menu::KEYBOARD_URL), false),
                 Some(Item::Sound) => self.action(Hit::Url(crate::menu::SOUND_URL), false),
                 _ => self.settings_menu(),
             },

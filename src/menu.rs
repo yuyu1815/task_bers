@@ -12,6 +12,8 @@ use tenbar::{
 };
 
 pub const SOUND_URL: &str = "x-apple.systempreferences:com.apple.Sound-Settings.extension";
+pub const NET_URL: &str = "x-apple.systempreferences:com.apple.Network-Settings.extension";
+pub const KEYBOARD_URL: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
 pub const WIFI_URL: &str = "x-apple.systempreferences:com.apple.wifi-settings-extension";
 pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
@@ -28,6 +30,7 @@ pub enum Command {
     Display(u32),
     Win(WinKey),
     Search(Search),
+    Language(String),
     Delay(u64),
     Pin(String, bool),
     New(String),
@@ -250,6 +253,38 @@ impl Bar {
         }
         self.show_menu(rows, anchor, point);
     }
+    pub fn network_menu(&mut self) {
+        let close = self.fly == Fly::Jump && self.anchor == Some(Item::Network);
+        self.prepare();
+        if close {
+            return;
+        }
+        let rows = vec![
+            Row::new(self.network.description(), 0, false),
+            self.action_row("Wi-Fi", Hit::Url(WIFI_URL)).icon("wifi"),
+            self.action_row("ネットワーク設定", Hit::Url(NET_URL))
+                .icon("network"),
+        ];
+        self.show_menu(rows, Item::Network, None)
+    }
+    pub fn input_menu(&mut self) {
+        let close = self.fly == Fly::Jump && self.anchor == Some(Item::Language);
+        self.prepare();
+        if close {
+            return;
+        }
+        let mut rows = vec![Row::new("入力ソース", 0, false)];
+        for input in crate::status::Input::available() {
+            let current = input.id == self.input.id;
+            rows.push(self.row(input.name, Command::Language(input.id), current));
+        }
+        rows.push(Row::sep());
+        rows.push(
+            self.action_row("キーボード設定", Hit::Url(KEYBOARD_URL))
+                .icon("settings"),
+        );
+        self.show_menu(rows, Item::Language, None)
+    }
     pub fn start_menu(&mut self) {
         self.prepare();
         let rows = vec![
@@ -443,6 +478,14 @@ impl Bar {
             }
             Delay(n) => self.config.delay_ms = n,
             Search(s) => self.config.search = s,
+            Language(id) => {
+                if !crate::status::Input::select(&id) {
+                    self.message("入力ソースを切り替えられませんでした")
+                }
+                self.input = crate::status::Input::current();
+                self.draw_bar();
+                return;
+            }
             Pin(path, tile) => toggle(
                 if tile {
                     &mut self.config.tiles

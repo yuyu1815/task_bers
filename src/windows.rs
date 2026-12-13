@@ -22,7 +22,7 @@ unsafe extern "C" {
     fn CFArrayGetValueAtIndex(a: Ptr, index: isize) -> Ptr;
     fn CFRetain(obj: Ptr) -> Ptr;
     fn CFRelease(obj: Ptr);
-    fn CFBooleanGetValue(obj: Ptr) -> bool;
+    fn CFBooleanGetValue(obj: Ptr) -> u8;
     static kCFBooleanTrue: Ptr;
     static kCFBooleanFalse: Ptr;
     fn CGWindowListCopyWindowInfo(option: u32, relative: u32) -> *mut AnyObject;
@@ -70,7 +70,7 @@ impl Ax {
     }
     fn flag(&self, key: &str) -> bool {
         self.attr(key)
-            .is_some_and(|v| unsafe { CFBooleanGetValue(v.0) })
+            .is_some_and(|v| unsafe { CFBooleanGetValue(v.0) != 0 })
     }
     pub fn minimize(&self, state: bool) -> bool {
         unsafe {

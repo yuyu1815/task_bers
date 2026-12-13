@@ -235,7 +235,31 @@ impl Scene {
                     .collect();
                 line(&pts)
             }
-            "sound" => {
+            "wifi" => {
+                for radius in [5., 10., 15.] {
+                    let points: Vec<_> = (0..=18)
+                        .map(|i| {
+                            let v = -0.74 + i as f64 * 1.48 / 18.;
+                            (10. + radius * v.sin(), 18. - radius * v.cos())
+                        })
+                        .collect();
+                    line(&points);
+                }
+                self.0.push(Paint::Circle(
+                    a.at(a.w * 0.43, a.h * 0.82, a.w * 0.14, a.h * 0.14),
+                    c,
+                    0.,
+                ));
+            }
+            "offline" => {
+                line(&[(3., 6.), (17., 6.)]);
+                line(&[(1., 10.), (19., 10.)]);
+                line(&[(3., 14.), (17., 14.)]);
+                self.0.push(Paint::Circle(a.inset(1.), c, 1.1));
+                self.0
+                    .push(Paint::Circle(a.center(a.w * 0.48, a.h - 2.), c, 1.1));
+            }
+            "sound" | "mute" | "quiet" | "medium" => {
                 line(&[
                     (1., 7.),
                     (4., 7.),
@@ -245,7 +269,17 @@ impl Scene {
                     (1., 13.),
                     (1., 6.5),
                 ]);
-                for radius in [4., 7., 10.] {
+                if name == "mute" {
+                    line(&[(12., 7.), (19., 14.)]);
+                    line(&[(12., 14.), (19., 7.)]);
+                }
+                let waves = match name {
+                    "mute" => 0,
+                    "quiet" => 1,
+                    "medium" => 2,
+                    _ => 3,
+                };
+                for radius in [4., 7., 10.].into_iter().take(waves) {
                     let pts: Vec<_> = (0..=12)
                         .map(|i| {
                             let v = -0.8 + i as f64 * 1.6 / 12.;

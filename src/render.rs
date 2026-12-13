@@ -14,6 +14,15 @@ impl Bar {
         let scene = self.bar_scene();
         self.bar.update(scene);
     }
+    fn sound_glyph(&self) -> &'static str {
+        match self.sound {
+            Some((_, true)) => "mute",
+            Some((v, _)) if v < 0.01 => "mute",
+            Some((v, _)) if v < 0.34 => "quiet",
+            Some((v, _)) if v < 0.67 => "medium",
+            _ => "sound",
+        }
+    }
     fn bar_scene(&mut self) -> Scene {
         use Item::*;
         let mut s = Scene::default();
@@ -64,7 +73,9 @@ impl Bar {
                 Search => s.glyph("search", b.center(18., 18.), t.fg),
                 View => s.glyph("view", b.center(21., 21.), t.fg),
                 Tray => s.glyph("tray", b.center(16., 16.), t.fg),
-                Sound => s.glyph("sound", b.center(17., 17.), t.fg),
+                Network => s.glyph(self.network.glyph(), b.center(17., 17.), t.fg),
+                Language => s.center(b, self.input.label(), t.fg, 16.),
+                Sound => s.glyph(self.sound_glyph(), b.center(17., 17.), t.fg),
                 Actions => s.glyph("actions", b.center(18., 18.), t.fg),
                 Clock => {
                     if small && !v {
@@ -176,7 +187,7 @@ impl Bar {
                 "Ctrl ＋ Esc でも開閉",
             ),
             (
-                405.,
+                409.,
                 371.,
                 "アプリ",
                 "カーソルを合わせてプレビュー",
@@ -662,15 +673,12 @@ impl Bar {
         }
         s.text(head.at(10., 0., w - 56., 38.), "サウンド設定", t.fg, 14.);
         s.glyph("right", head.at(w - 52., 12., 14., 14.), t.hint);
-        if let Some((value, mute)) = self.sound {
+        if let Some((value, _)) = self.sound {
             let b = r(8., 55., 46., 46.);
             if self.hit(Hit::Mute, b) {
                 s.fill(b, t.hover)
             }
-            s.glyph("sound", b.center(22., 22.), t.fg);
-            if mute {
-                s.glyph("close", b.at(28., 13., 18., 18.), t.fg)
-            }
+            s.glyph(self.sound_glyph(), b.center(24., 24.), t.fg);
             let track = r(62., 56., w - 124., 44.);
             self.hit(Hit::Volume, track);
             let px = track.w * value as f64;

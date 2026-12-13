@@ -37,7 +37,9 @@ pub enum Item {
     App(usize),
     Overflow,
     Tray,
+    Network,
     Sound,
+    Language,
     Clock,
     Actions,
     Desktop,
@@ -132,10 +134,16 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
             90.
         },
     );
+    if len >= 720. {
+        back(Language, if v { 30. } else { 32. });
+    }
     if len >= 540. {
         back(Sound, if v { 32. } else { 30. })
     }
-    back(Tray, 30.);
+    if len >= 660. {
+        back(Network, if v { 30. } else { 24. });
+    }
+    back(Tray, 26.);
     let mut x = 0.;
     let mut add = |item, size| {
         result.push((item, slot(x, size)));
@@ -146,7 +154,7 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
         add(
             Search,
             if c.search == crate::model::Search::Box && !v && !c.small && len >= 900. {
-                284.
+                288.
             } else {
                 44.
             },

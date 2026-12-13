@@ -5,6 +5,7 @@ mod paint;
 mod panel;
 mod render;
 mod sound;
+mod status;
 mod ui;
 mod windows;
 
@@ -74,6 +75,11 @@ fn main() {
                 mac::login_status(),
                 sound::read()
             );
+            println!(
+                "input sources={} active={}",
+                status::Input::available().len(),
+                status::Input::current().label()
+            );
             for a in mac::running() {
                 println!("pid={} windows={}", a.pid, windows::list(a.pid).len());
             }
@@ -96,6 +102,7 @@ fn main() {
         if lock.try_lock().is_err() {
             return;
         }
+        let _network = status::Monitor::start();
         keys::init();
         let mut bar = Bar::new(path.join("settings.json"), false);
         bar.bar.observe();
