@@ -45,9 +45,11 @@ pub enum Shortcut {
     Settings,
     Actions,
     Quick,
+    View,
+    Calendar,
 }
 impl Shortcut {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Numbers,
         Self::New,
         Self::Last,
@@ -59,6 +61,8 @@ impl Shortcut {
         Self::Settings,
         Self::Actions,
         Self::Quick,
+        Self::View,
+        Self::Calendar,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -73,6 +77,8 @@ impl Shortcut {
             Self::Settings => "⌘ ＋ I　システム設定",
             Self::Actions => "⌘ ＋ A　アクション センター",
             Self::Quick => "⌘ ＋ X　スタートのメニュー",
+            Self::View => "⌘ ＋ Tab　タスク ビュー",
+            Self::Calendar => "⌘ ⌥ ＋ D　日付と時刻",
         }
     }
 }
@@ -171,10 +177,8 @@ impl Config {
         }
         if c.win_combos {
             // Keep exactly the shortcuts the user enabled in 0.1.
-            c.shortcuts = Shortcut::ALL
-                .into_iter()
-                .filter(|s| !matches!(s, Shortcut::Jump | Shortcut::Last | Shortcut::Quick))
-                .collect();
+            use Shortcut::*;
+            c.shortcuts = vec![Numbers, New, Desktop, Apps, Tray, Find, Settings, Actions];
             c.win_combos = false;
         }
         c.start_height = c.start_height.max(304);
@@ -478,6 +482,9 @@ fn migrate_only_the_previous_shortcuts() {
         assert_eq!(old.shortcuts.contains(&Shortcut::Numbers), enabled);
         assert!(!old.shortcuts.contains(&Shortcut::Quick));
         assert!(!old.shortcuts.contains(&Shortcut::Jump));
+        assert!(!old.shortcuts.contains(&Shortcut::View));
+        assert!(!old.shortcuts.contains(&Shortcut::Calendar));
+        assert_eq!(old.shortcuts.len(), if enabled { 8 } else { 0 });
         old.save(&file).unwrap();
         assert_eq!(Config::load(&file).unwrap(), old);
     }

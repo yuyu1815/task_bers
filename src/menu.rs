@@ -465,17 +465,16 @@ impl Bar {
         );
         inputs.push(Row::sep());
         let mut chords = vec![Row::new("選択したキーだけを使用", 0, false)];
-        chords.extend(
-            Shortcut::ALL
-                .into_iter()
-                .map(|s| self.row(s.label(), Command::Chord(s), c.shortcuts.contains(&s))),
-        );
-        if !self.failed_keys.is_empty() {
-            inputs.push(Row::new(
-                format!("競合あり • {} 件", self.failed_keys.len()),
-                0,
-                false,
-            ))
+        for s in Shortcut::ALL {
+            let name = if self.failed_keys.contains(&Some(s)) {
+                format!("競合　{}", s.label())
+            } else {
+                s.label().to_owned()
+            };
+            chords.push(self.row(name, Command::Chord(s), c.shortcuts.contains(&s)));
+        }
+        if self.failed_keys.contains(&None) {
+            inputs.push(Row::new("競合　Ctrl ＋ Esc", 0, false))
         }
         inputs.push(self.action_row("入力監視を開く…", Hit::Input));
         let mut preview = vec![
@@ -608,6 +607,11 @@ impl Bar {
                     shortcuts.push(choice);
                 }
                 self.failed_keys = keys::register(shortcuts);
+                self.save();
+                if self.fly == Fly::None && self.failed_keys.contains(&Some(choice)) {
+                    self.message("ほかの操作と競合するキーは登録できませんでした");
+                }
+                return;
             }
             Language(id) => {
                 if !crate::status::Input::select(&id) {

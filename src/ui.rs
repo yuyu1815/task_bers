@@ -146,7 +146,7 @@ pub struct Bar {
     pub sound: Option<(f32, bool)>,
     pub network: Network,
     pub input: Input,
-    pub failed_keys: Vec<Key>,
+    pub failed_keys: Vec<Option<model::Shortcut>>,
     pub desktop: Vec<App>,
     previous: i32,
     peeking: bool,
@@ -1277,6 +1277,8 @@ impl Bar {
             Key::Settings => self.action(Hit::Url(crate::menu::SYSTEM_URL), false),
             Key::Tray => self.navigate(true, false),
             Key::Actions => self.activate_item(Item::Actions, false, false),
+            Key::View => self.activate_item(Item::View, false, false),
+            Key::Calendar => self.activate_item(Item::Clock, false, false),
         }
     }
     pub fn action(&mut self, hit: Hit, new: bool) {

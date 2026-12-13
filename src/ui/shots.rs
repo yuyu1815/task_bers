@@ -4,6 +4,7 @@ use super::*;
 use crate::paint::{Scene, WHITE};
 
 pub fn snapshots() {
+    keys::check_single_key();
     let mut bar = Bar::new(PathBuf::new(), true);
     std::fs::create_dir_all("target/shots").unwrap();
     bar.screen = r(0., 0., 1200., 800.);
@@ -54,6 +55,16 @@ pub fn snapshots() {
     assert_eq!(bar.anchor, Some(Item::Tray));
     bar.keyboard(53);
     assert_eq!(bar.fly, Fly::None);
+    for (key, fly) in [
+        (Key::Start, Fly::Start),
+        (Key::View, Fly::View),
+        (Key::Calendar, Fly::Calendar),
+    ] {
+        bar.key(key);
+        assert_eq!(bar.fly, fly);
+        bar.key(key);
+        assert_eq!(bar.fly, Fly::None);
+    }
     let mut examples = None;
     for (name, fly, item) in [
         ("start", Fly::Start, Item::Start),

@@ -22,6 +22,8 @@ pub enum Key {
     Search,
     Settings,
     Actions,
+    View,
+    Calendar,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -219,13 +221,54 @@ pub fn listen(side: WinKey) -> bool {
         CGEventTapIsEnabled(port)
     })
 }
-pub fn register(extra: &[Shortcut]) -> Vec<Key> {
+// Pass each binding's source to the caller so a conflict can be shown
+// next to the exact option. Ctrl+Esc is the only non-optional registration.
+fn bindings(extra: &[Shortcut], mut register: impl FnMut(u32, u32, Key, Option<Shortcut>)) {
+    register(53, 4096, Key::Start, None);
+    const CMD: u32 = 256;
+    const SHIFT: u32 = 512;
+    const OPTION: u32 = 2048;
+    const CTRL: u32 = 4096;
+    for shortcut in Shortcut::ALL.into_iter().filter(|s| extra.contains(s)) {
+        use Shortcut::*;
+        let mut add = |code, mods, key| register(code, mods, key, Some(shortcut));
+        match shortcut {
+            Numbers | New | Last | Jump => {
+                for (i, code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let (mods, key) = match shortcut {
+                        New => (SHIFT, Key::Number(i, true)),
+                        Last => (CTRL, Key::Last(i)),
+                        Jump => (OPTION, Key::Jump(i)),
+                        _ => (0, Key::Number(i, false)),
+                    };
+                    add(code, CMD | mods, key)
+                }
+            }
+            Desktop => add(2, CMD, Key::Desktop),
+            Apps => {
+                add(17, CMD, Key::Step(false));
+                add(17, CMD | SHIFT, Key::Step(true));
+            }
+            Tray => add(11, CMD, Key::Tray),
+            Find => add(1, CMD, Key::Search),
+            Settings => add(34, CMD, Key::Settings),
+            Actions => add(0, CMD, Key::Actions),
+            Quick => add(7, CMD, Key::Quick),
+            View => add(48, CMD, Key::View),
+            Calendar => add(2, CMD | OPTION, Key::Calendar),
+        }
+    }
+}
+pub fn register(extra: &[Shortcut]) -> Vec<Option<Shortcut>> {
     HOOK.with_borrow_mut(|hook| unsafe {
         for (handle, _) in hook.keys.drain(..) {
             UnregisterEventHotKey(handle);
         }
         let mut failed = vec![];
-        let mut add = |code, mods, key| {
+        bindings(extra, |code, mods, key, source| {
             let mut handle = null_mut();
             let id = HotId {
                 sig: SIG,
@@ -235,43 +278,9 @@ pub fn register(extra: &[Shortcut]) -> Vec<Key> {
             {
                 hook.keys.push((handle, key))
             } else {
-                failed.push(key)
+                failed.push(source)
             }
-        };
-        add(53, 4096, Key::Start); // Ctrl+Esc
-        const CMD: u32 = 256;
-        const SHIFT: u32 = 512;
-        const OPTION: u32 = 2048;
-        const CTRL: u32 = 4096;
-        for shortcut in Shortcut::ALL.into_iter().filter(|s| extra.contains(s)) {
-            use Shortcut::*;
-            match shortcut {
-                Numbers | New | Last | Jump => {
-                    for (i, code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        let (mods, key) = match shortcut {
-                            New => (SHIFT, Key::Number(i, true)),
-                            Last => (CTRL, Key::Last(i)),
-                            Jump => (OPTION, Key::Jump(i)),
-                            _ => (0, Key::Number(i, false)),
-                        };
-                        add(code, CMD | mods, key)
-                    }
-                }
-                Desktop => add(2, CMD, Key::Desktop),
-                Apps => {
-                    add(17, CMD, Key::Step(false));
-                    add(17, CMD | SHIFT, Key::Step(true));
-                }
-                Tray => add(11, CMD, Key::Tray),
-                Find => add(1, CMD, Key::Search),
-                Settings => add(34, CMD, Key::Settings),
-                Actions => add(0, CMD, Key::Actions),
-                Quick => add(7, CMD, Key::Quick),
-            }
-        }
+        });
         failed
     })
 }
@@ -280,6 +289,83 @@ pub fn request_access() {
     unsafe {
         if !CGPreflightListenEventAccess() {
             CGRequestListenEventAccess();
+        }
+    }
+}
+
+/// Feed private events straight into the callback, never the system event
+/// stream. This exercises the CGEvent field numbers and main-queue delivery
+/// without installing a global tap or requiring Input Monitoring.
+#[cfg(debug_assertions)]
+pub(crate) fn check_single_key() {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateKeyboardEvent(source: Ptr, code: u16, down: bool) -> Ptr;
+        fn CGEventSetFlags(event: Ptr, flags: u64);
+    }
+    let send = |kind, code, down| unsafe {
+        let e = CGEventCreateKeyboardEvent(null_mut(), code, down);
+        assert!(!e.is_null());
+        CGEventSetFlags(e, if down { 1 << 20 } else { 0 });
+        assert_eq!(tap_event(null_mut(), kind, e, null_mut()), e);
+        CFRelease(e);
+    };
+    let flush = || {
+        unsafe {
+            let runloop: crate::mac::Id = objc2::msg_send![objc2::class!(NSRunLoop), mainRunLoop];
+            let date: crate::mac::Id =
+                objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:0.04f64];
+            let _: () = objc2::msg_send![&*runloop,runUntilDate:&*date];
+        }
+        crate::QUEUE
+            .take()
+            .into_iter()
+            .filter(|e| matches!(e, Event::Key(Key::Start)))
+            .count()
+    };
+    for code in [54, 55] {
+        send(12, code, true);
+        assert_eq!(flush(), 0);
+        send(12, code, false);
+        assert_eq!(flush(), 1);
+        send(12, code, true);
+        send(10, 8, true);
+        send(12, code, false);
+        assert_eq!(flush(), 0);
+    }
+    println!("Verified both Command releases and chord cancellation in the local AppKit queue");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_chords_are_opt_in_distinct_and_identify_their_own_conflicts() {
+        let collect = |extra: &[Shortcut]| {
+            let mut keys = std::collections::HashMap::new();
+            bindings(extra, |code, mods, key, owner| {
+                assert!(keys.insert((code, mods), (key, owner)).is_none());
+            });
+            keys
+        };
+        let default = collect(&[]);
+        assert_eq!(default.len(), 1);
+        assert_eq!(default[&(53, 4096)], (Key::Start, None));
+        let every = collect(&Shortcut::ALL);
+        assert_eq!(every.len(), 51);
+        assert_eq!(every[&(48, 256)], (Key::View, Some(Shortcut::View)));
+        assert_eq!(
+            every[&(2, 256 | 2048)],
+            (Key::Calendar, Some(Shortcut::Calendar))
+        );
+        for choice in Shortcut::ALL {
+            let one = collect(&[choice, choice]);
+            assert!(one.len() > 1);
+            for (code, (key, owner)) in one {
+                assert_eq!(every[&code], (key, owner));
+                assert!(key == Key::Start || owner == Some(choice));
+            }
         }
     }
 }
