@@ -162,20 +162,12 @@ impl Bar {
             }
             123 | tenbar::launcher::BACK_TAB => self.selected = (i + n - 1) % n,
             124 | 48 => self.selected = (i + 1) % n,
-            125 => self.selected = if i + cols < n { i + cols } else { i % cols },
-            126 => {
-                self.selected = if i >= cols {
-                    i - cols
-                } else {
-                    i + ((n - 1 - i) / cols) * cols
-                }
-            }
+            125 | 126 => self.selected = layout::vertical_neighbor(i, n, cols, code == 126),
             115 => self.selected = 0,
             119 => self.selected = n - 1,
             _ => return,
         }
-        let line = self.selected / cols;
-        self.offset = (self.offset / cols).min(line).max(line.saturating_sub(5)) * cols;
+        self.offset = layout::grid_offset(self.offset, self.selected, cols, 6);
         self.hot = None;
         self.draw_popup()
     }

@@ -793,7 +793,7 @@ impl Bar {
         let bottom = if compact { h - 40. } else { h };
         s.background(r(0., 0., w, h), body, 0.80);
         s.fill(r(0., 0., w, 54.), header);
-        let mut x = 14.;
+        let mut x = if w < 420. { 2. } else { 14. };
         for c in [
             Category::All,
             Category::Apps,
@@ -801,7 +801,18 @@ impl Bar {
             Category::Settings,
         ] {
             let active = c == self.launcher.category;
-            let b = r(x, 0., if c == Category::Places { 98. } else { 68. }, 54.);
+            let width = if w < 420. {
+                if c == Category::Places {
+                    81.
+                } else {
+                    ((w - 141.) / 3.).floor().min(68.)
+                }
+            } else if c == Category::Places {
+                98.
+            } else {
+                68.
+            };
+            let b = r(x, 0., width, 54.);
             if self.hit(Hit::Category(c), b) {
                 s.fill(b, hover)
             }
@@ -811,11 +822,13 @@ impl Bar {
             }
             x += b.w;
         }
-        let account = r(w - 98., 4., 40., 44.);
-        if self.hit(Hit::Url(menu::ACCOUNT_URL), account) {
-            s.fill(account, hover)
+        if w >= 420. {
+            let account = r(w - 98., 4., 40., 44.);
+            if self.hit(Hit::Url(menu::ACCOUNT_URL), account) {
+                s.fill(account, hover)
+            }
+            s.glyph("account", account.center(19., 19.), t.fg);
         }
-        s.glyph("account", account.center(19., 19.), t.fg);
         let more = r(w - 52., 4., 44., 44.);
         if self.hit(Hit::Settings, more) {
             s.fill(more, hover)
@@ -899,7 +912,8 @@ impl Bar {
                 .into_iter()
                 .enumerate()
                 {
-                    let b = r(26. + i as f64 * 146., bottom - 48., 138., 36.);
+                    let step = ((w - 44.) / 3.).floor().min(146.);
+                    let b = r(26. + i as f64 * step, bottom - 48., step - 8., 36.);
                     let over = self.hit(action, b);
                     s.fill(b, if over { hover } else { tile });
                     s.glyph(symbol, b.at(10., 10., 16., 16.), t.fg);

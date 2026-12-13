@@ -1,5 +1,6 @@
 //! All images in the offline guide use native TenBar views and a fixed
 //! catalog of system apps. Never use live windows or user documents here.
+mod interaction;
 mod tray;
 use super::*;
 use crate::paint::{Scene, WHITE};
@@ -152,6 +153,7 @@ pub fn snapshots() {
     panel_checks(&mut bar);
     resize_checks(bar.time);
     start_resize_checks(&mut bar);
+    interaction::run(bar.time);
     tray::run(bar.time);
     crate::preferences::checks::run();
 }

@@ -131,6 +131,7 @@ pub struct Bar {
     pub down: Option<(Item, f64, f64)>,
     resize_offset: Option<f64>,
     popup_down: Option<Hit>,
+    pub(crate) panel_focus: Option<Hit>,
     pub fly: Fly,
     pub anchor: Option<Item>,
     pub tip: String,
@@ -228,6 +229,7 @@ impl Bar {
             down: None,
             resize_offset: None,
             popup_down: None,
+            panel_focus: None,
             fly: Fly::None,
             anchor: None,
             tip: String::new(),
@@ -416,6 +418,7 @@ impl Bar {
             self.anchor = None;
             self.hot = None;
             self.popup_down = None;
+            self.panel_focus = None;
             self.cards.clear();
             self.peek_layer = None;
             self.images.clear();
@@ -946,6 +949,7 @@ impl Bar {
                     self.draw_popup();
                 }
                 if self.hot != hot {
+                    self.panel_focus = None;
                     self.hot = hot;
                     self.draw_popup()
                 }
@@ -1198,14 +1202,24 @@ impl Bar {
         } else {
             self.results.len()
         };
-        self.offset = self
-            .offset
-            .saturating_add_signed(amount as isize)
-            .min(length.saturating_sub(self.rows()));
+        let (cols, rows) = if self.fly == Fly::View {
+            layout::view_grid(self.pop.frame.w, self.pop.frame.h, length)
+        } else {
+            (1, self.rows())
+        };
+        let max = length.div_ceil(cols).saturating_sub(rows);
+        let delta = if self.fly == Fly::View && amount.unsigned_abs() > 1 {
+            amount as isize / cols as isize
+        } else {
+            amount as isize
+        };
+        self.offset = (self.offset / cols).saturating_add_signed(delta).min(max) * cols;
         self.selected = self
             .selected
             .max(self.offset)
-            .min(self.offset + self.rows() - 1);
+            .min(self.offset + cols * rows - 1)
+            .min(length.saturating_sub(1));
+        self.hot = None;
         if matches!(self.fly, Fly::Preview | Fly::View) {
             self.request_previews()
         }
@@ -1225,12 +1239,16 @@ impl Bar {
             return;
         }
         self.selected = (self.selected + if reverse { n - 1 } else { 1 }) % n;
-        if self.selected < self.offset {
-            self.offset = self.selected
-        }
-        if self.selected >= self.offset + self.rows() {
-            self.offset = self.selected + 1 - self.rows()
-        }
+        self.follow_selection(n);
+    }
+    fn follow_selection(&mut self, n: usize) {
+        let (cols, rows) = if self.fly == Fly::View {
+            layout::view_grid(self.pop.frame.w, self.pop.frame.h, n)
+        } else {
+            (1, self.rows())
+        };
+        self.hot = None;
+        self.offset = layout::grid_offset(self.offset, self.selected, cols, rows);
         if matches!(self.fly, Fly::Preview | Fly::View) {
             self.request_previews()
         }
@@ -1290,7 +1308,76 @@ impl Bar {
             _ => {}
         }
     }
+    fn quick_key(&mut self, code: u16) {
+        if code == 53 {
+            self.dismiss();
+            return;
+        }
+        if self.hits.is_empty() {
+            return;
+        }
+        if self.fly == Fly::Sound
+            && matches!(code, 123..=126)
+            && matches!(self.panel_focus, None | Some(Hit::Volume))
+            && let Some((v, _)) = self.sound
+        {
+            self.panel_focus = Some(Hit::Volume);
+            let delta = if matches!(code, 124 | 126) {
+                0.02
+            } else {
+                -0.02
+            };
+            self.set_volume(Some(v + delta));
+            return;
+        }
+        if matches!(code, 36 | 49 | 76) {
+            if let Some(hit) = self.panel_focus.clone()
+                && self.hits.iter().any(|(t, _)| *t == hit)
+            {
+                if hit == Hit::Volume {
+                    self.set_volume(None);
+                } else {
+                    self.action(hit, false);
+                }
+            }
+            return;
+        }
+        if !matches!(code, 48 | tenbar::launcher::BACK_TAB | 123..=126) {
+            return;
+        }
+        let back = matches!(code, tenbar::launcher::BACK_TAB | 123 | 126);
+        let n = self.hits.len();
+        let mut step = if back { n - 1 } else { 1 };
+        if matches!(code, 125 | 126)
+            && self.fly == Fly::Actions
+            && self.config.quick_expanded
+            && self.pop.frame.h >= 574.
+            && let Some(i) = self
+                .hits
+                .iter()
+                .position(|(hit, _)| Some(hit) == self.panel_focus.as_ref())
+            && i >= n.saturating_sub(12)
+        {
+            if code == 125 && i + 4 < n {
+                step = 4;
+            } else if code == 126 && i >= n - 8 {
+                step = n - 4;
+            }
+        }
+        let index = self
+            .hits
+            .iter()
+            .position(|(hit, _)| Some(hit) == self.panel_focus.as_ref())
+            .map_or(if back { n - 1 } else { 0 }, |i| (i + step) % n);
+        self.hot = None;
+        self.panel_focus = Some(self.hits[index].0.clone());
+        self.draw_popup();
+    }
     fn keyboard(&mut self, code: u16) {
+        if matches!(self.fly, Fly::Sound | Fly::Actions) {
+            self.quick_key(code);
+            return;
+        }
         if self.fly == Fly::Tray {
             self.indicator_key(code);
             return;
@@ -1330,9 +1417,8 @@ impl Bar {
                 let (cols, _) =
                     layout::view_grid(self.pop.frame.w, self.pop.frame.h, self.cards.len());
                 let count = self.cards.len();
-                let next = (self.selected + if code == 125 { cols } else { count - cols }) % count;
-                self.selected = (next + count - 1) % count;
-                self.step(false)
+                self.selected = layout::vertical_neighbor(self.selected, count, cols, code == 126);
+                self.follow_selection(count);
             }
             123 | 126 => self.step(true),
             124 | 125 | 48 => self.step(false),
@@ -1458,11 +1544,7 @@ impl Bar {
                 mac::open_url(s);
             }
             Hit::Volume => {}
-            Hit::Mute => {
-                sound::set(None);
-                self.sound = sound::read();
-                self.draw_popup()
-            }
+            Hit::Mute => self.set_volume(None),
             Hit::Menu(index) => self.menu_click(index),
             Hit::Input => {
                 self.dismiss();
@@ -1539,11 +1621,24 @@ impl Bar {
             let _: () = objc2::msg_send![&*mac::app(),terminate:std::ptr::null::<objc2::runtime::AnyObject>()];
         }
     }
+    fn set_volume(&mut self, value: Option<f32>) {
+        if self.demo {
+            if let Some((v, mute)) = &mut self.sound {
+                if let Some(w) = value {
+                    *v = w.clamp(0., 1.)
+                } else {
+                    *mute = !*mute
+                }
+            }
+        } else {
+            sound::set(value);
+            self.sound = sound::read();
+        }
+        self.draw_popup()
+    }
     fn volume(&mut self, x: f64) {
         if let Some((_, b)) = self.hits.iter().find(|(h, _)| *h == Hit::Volume) {
-            sound::set(Some(((x - b.x) / b.w) as f32));
-            self.sound = sound::read();
-            self.draw_popup()
+            self.set_volume(Some(((x - b.x) / b.w) as f32));
         }
     }
     fn pin_drop(&mut self, path: String) {
@@ -1574,6 +1669,7 @@ impl Bar {
         }
         match kind {
             Pointer::Down => {
+                self.panel_focus = None;
                 self.popup_down = hit.clone();
                 if hit == Some(Hit::Volume) {
                     self.volume(x)

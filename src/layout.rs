@@ -734,3 +734,45 @@ mod sizing {
         }
     }
 }
+
+/// Move up/down in a ragged grid, wrapping within the same column.
+pub fn vertical_neighbor(i: usize, n: usize, cols: usize, up: bool) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let i = i.min(n - 1);
+    let cols = cols.max(1);
+    if up {
+        i.checked_sub(cols)
+            .unwrap_or_else(|| i + ((n - 1 - i) / cols) * cols)
+    } else if i + cols < n {
+        i + cols
+    } else {
+        i % cols
+    }
+}
+pub fn grid_offset(current: usize, selected: usize, cols: usize, rows: usize) -> usize {
+    let row = selected / cols;
+    (current / cols)
+        .min(row)
+        .max((row + 1).saturating_sub(rows))
+        * cols
+}
+#[test]
+fn task_view_keeps_columns_on_a_partial_last_row() {
+    assert_eq!(vertical_neighbor(10, 16, 5, false), 15);
+    assert_eq!(grid_offset(0, 15, 5, 3), 5);
+    for n in 1..=53 {
+        for cols in 1..=5 {
+            for i in 0..n {
+                let next = vertical_neighbor(i, n, cols, false);
+                assert!(next < n);
+                assert_eq!(next % cols, i % cols);
+                assert_eq!(vertical_neighbor(next, n, cols, true), i);
+                let offset = grid_offset(0, next, cols, 3);
+                assert_eq!(offset % cols, 0);
+                assert!((offset..offset + 3 * cols).contains(&next));
+            }
+        }
+    }
+}
