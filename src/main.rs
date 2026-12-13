@@ -1,7 +1,100 @@
-mod paint;
-mod mac;
 mod keys;
+mod mac;
+mod menu;
+mod paint;
+mod panel;
+mod render;
+mod sound;
+mod ui;
 mod windows;
-enum Event{Key(keys::Key)}
-fn queue(_:Event){}
-fn main(){}
+
+use objc2::{class, msg_send, rc::autoreleasepool, runtime::AnyObject};
+use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf};
+use ui::Bar;
+
+#[derive(Clone, Copy, Debug)]
+enum Pointer {
+    Down,
+    Up,
+    Drag,
+    Middle,
+    Right,
+    Wheel(f64),
+}
+enum Event {
+    Key(keys::Key),
+    Mouse(bool, f64, f64, Pointer, usize),
+    Input(u16),
+    Menu(usize),
+    Text,
+    Tick,
+    Outside,
+}
+thread_local! {
+    static STATE:RefCell<Option<Bar>>=const{RefCell::new(None)};
+    static QUEUE:RefCell<VecDeque<Event>>=const{RefCell::new(VecDeque::new())};
+}
+fn queue(e: Event) {
+    QUEUE.with_borrow_mut(|q| q.push_back(e));
+}
+fn dispatch(e: Event) {
+    queue(e);
+    // NSMenu and alerts may run a nested event loop. Finish the current
+    // operation before interpreting a selection or a focus change.
+    STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
+        if let Some(bar) = state.as_mut() {
+            while let Some(event) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
+                bar.handle(event)
+            }
+        }
+    })
+}
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+        .join("Library/Application Support/TenBar")
+}
+fn main() {
+    autoreleasepool(|_| unsafe {
+        let app = mac::app();
+        let _: bool = msg_send![&*app,setActivationPolicy:1isize];
+        let _: () = msg_send![&*app, finishLaunching];
+        if std::env::args().nth(1).as_deref() == Some("--diagnose") {
+            println!(
+                "screens={:?} apps={} catalog={} accessibility={} capture={} login={} volume={:?}",
+                mac::screens(),
+                mac::running().len(),
+                mac::catalog().len(),
+                windows::trusted(),
+                windows::screen_access(),
+                mac::login_status(),
+                sound::read()
+            );
+            for a in mac::running() {
+                println!("pid={} windows={}", a.pid, windows::list(a.pid).len());
+            }
+            return;
+        }
+        if std::env::args().nth(1).as_deref() == Some("--snapshots") {
+            ui::snapshots();
+            return;
+        }
+        let path = home();
+        fs::create_dir_all(&path).expect("TenBar settings directory");
+        let lock = fs::File::create(path.join("instance.lock")).expect("TenBar lock");
+        if lock.try_lock().is_err() {
+            return;
+        }
+        keys::init();
+        let mut bar = Bar::new(path.join("settings.json"), false);
+        let _timer = bar.bar.timer();
+        bar.run();
+        STATE.with_borrow_mut(|s| *s = Some(bar));
+        let block = block2::RcBlock::new(|_e: *mut AnyObject| dispatch(Event::Outside));
+        let _monitor: Option<mac::Id> = msg_send![class!(NSEvent),addGlobalMonitorForEventsMatchingMask:((1usize<<1)|(1<<3)|(1<<25)),handler:&*block];
+        let _: () = msg_send![&*app, run];
+        drop(lock);
+    })
+}

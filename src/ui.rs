@@ -1,0 +1,1121 @@
+use crate::{
+    Event, Pointer,
+    keys::{self, Key},
+    mac::{self, Id},
+    menu::Command,
+    panel::Panel,
+    sound,
+    windows::{self, Preview, Window},
+};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+use tenbar::{
+    calendar::Date,
+    layout::{self, Item, Rect, r},
+    model::{self, App, Config, Edge, WinKey},
+};
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub enum Fly {
+    None,
+    Tip,
+    Start,
+    Preview,
+    Calendar,
+    Actions,
+    Overflow,
+    Sound,
+    View,
+    Tray,
+    Navigate,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Launch(String),
+    Card(usize),
+    Close(usize),
+    Settings,
+    Power,
+    Page(i32),
+    Month(i32),
+    Today,
+    Toggle(OptionKey),
+    Url(&'static str),
+    Volume,
+    Mute,
+    Access,
+    Capture,
+    Login,
+    Quit,
+    Start,
+    Desktop,
+    AllApps,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OptionKey {
+    Small,
+    Auto,
+    Light,
+    Previews,
+    Labels,
+    Seconds,
+    View,
+    Lock,
+    Combos,
+}
+#[derive(Clone)]
+pub struct Card {
+    pub app: App,
+    pub window: Option<Window>,
+}
+pub struct Bar {
+    pub config: Config,
+    file: PathBuf,
+    pub demo: bool,
+    pub bar: Panel,
+    pub pop: Panel,
+    pub screen: Rect,
+    pub cells: Vec<(Item, Rect)>,
+    pub hits: Vec<(Hit, Rect)>,
+    pub running: Vec<App>,
+    pub catalog: Vec<App>,
+    pub apps: Vec<App>,
+    pub icons: HashMap<String, Id>,
+    pub active: i32,
+    pub time: Date,
+    pub hover: Option<Item>,
+    pub hot: Option<Hit>,
+    pub drag: Option<(String, usize)>,
+    pub down: Option<(Item, f64, f64)>,
+    popup_down: Option<Hit>,
+    pub fly: Fly,
+    pub anchor: Option<Item>,
+    pub tip: String,
+    pub cards: Vec<Card>,
+    pub images: HashMap<u32, Id>,
+    receiver: Option<Receiver<Preview>>,
+    pub query: String,
+    pub results: Vec<App>,
+    pub selected: usize,
+    pub offset: usize,
+    pub month: i32,
+    pub menu_commands: Vec<Command>,
+    pub have_keys: bool,
+    pub ax: bool,
+    pub capture: bool,
+    pub login: isize,
+    pub sound: Option<(f32, bool)>,
+    pub failed_keys: Vec<Key>,
+    pub desktop: Vec<App>,
+    previous: i32,
+    pub hidden: bool,
+    over_since: Instant,
+    left: Instant,
+    refreshed: Instant,
+    opened: Instant,
+    preview_time: Instant,
+    check_permissions: Instant,
+    scanned: Instant,
+    last_mouse: (f64, f64),
+    hover_done: bool,
+    pub nav: usize,
+}
+impl Bar {
+    pub fn new(file: PathBuf, demo: bool) -> Self {
+        let config = if demo {
+            Config::default()
+        } else {
+            match Config::load(&file) {
+                Ok(c) => c,
+                Err(e) => {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        let backup =
+                            file.with_extension(format!("invalid-{}.json", std::process::id()));
+                        if std::fs::copy(&file, &backup).is_err() {
+                            eprintln!("Settings backup failed: {e}")
+                        }
+                    }
+                    Config::default()
+                }
+            }
+        };
+        let now = Instant::now();
+        let screen = Self::screen(&config);
+        let catalog = mac::catalog();
+        let running = if demo { vec![] } else { mac::running() };
+        let apps = model::grouped(&config.pins, &running, &catalog);
+        let mut bar = Panel::new(false);
+        bar.set(layout::frame(&config, screen, false));
+        let cells = layout::items(&config, bar.frame, apps.len());
+        Self {
+            config,
+            file,
+            demo,
+            bar,
+            pop: Panel::new(true),
+            screen,
+            cells,
+            hits: vec![],
+            running,
+            catalog,
+            apps,
+            icons: HashMap::new(),
+            active: mac::front(),
+            time: Date::now(),
+            hover: None,
+            hot: None,
+            drag: None,
+            down: None,
+            popup_down: None,
+            fly: Fly::None,
+            anchor: None,
+            tip: String::new(),
+            cards: vec![],
+            images: HashMap::new(),
+            receiver: None,
+            query: String::new(),
+            results: vec![],
+            selected: 0,
+            offset: 0,
+            month: 0,
+            menu_commands: vec![],
+            have_keys: false,
+            ax: !demo && windows::trusted(),
+            capture: !demo && windows::screen_access(),
+            login: if demo { 0 } else { mac::login_status() },
+            sound: sound::read(),
+            failed_keys: vec![],
+            desktop: vec![],
+            previous: 0,
+            hidden: false,
+            over_since: now,
+            left: now,
+            refreshed: now,
+            opened: now,
+            preview_time: now,
+            check_permissions: now,
+            scanned: now,
+            last_mouse: (-1., -1.),
+            hover_done: false,
+            nav: 0,
+        }
+    }
+    fn screen(c: &Config) -> Rect {
+        let displays = mac::screens();
+        displays
+            .iter()
+            .find(|d| d.0 == c.display)
+            .or_else(|| displays.first())
+            .map(|d| d.2)
+            .unwrap_or(r(0., 0., 1024., 720.))
+    }
+    pub fn run(&mut self) {
+        self.have_keys = keys::listen(self.config.win_key);
+        self.failed_keys = keys::register(self.config.win_combos);
+        self.draw_bar();
+        self.bar.show(false, false);
+    }
+    pub fn icon(&mut self, path: &str) -> Id {
+        self.icons
+            .entry(path.into())
+            .or_insert_with(|| mac::icon(path))
+            .clone()
+    }
+    fn regroup(&mut self) {
+        self.apps = model::grouped(&self.config.pins, &self.running, &self.catalog);
+        self.cells = layout::items(&self.config, self.bar.frame, self.apps.len());
+    }
+    fn layout(&mut self) {
+        self.bar
+            .set(layout::frame(&self.config, self.screen, self.hidden));
+        self.regroup();
+        self.draw_bar();
+    }
+    pub fn save(&mut self) {
+        self.dismiss();
+        self.hidden = false;
+        self.screen = Self::screen(&self.config);
+        self.layout();
+        if let Err(e) = self.config.save(&self.file) {
+            self.message(&format!("設定を保存できませんでした • {e}"));
+        }
+    }
+    pub fn item_at(&self, x: f64, y: f64) -> Option<Item> {
+        self.cells
+            .iter()
+            .find(|(_, b)| b.contains(x, y))
+            .map(|(i, _)| *i)
+    }
+    fn hit_at(&self, x: f64, y: f64) -> Option<Hit> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|(_, b)| b.contains(x, y))
+            .map(|(i, _)| i.clone())
+    }
+    pub fn cell(&self, item: Item) -> Rect {
+        self.cells
+            .iter()
+            .find(|(i, _)| *i == item)
+            .map(|(_, b)| *b)
+            .unwrap_or(r(0., 0., 40., 40.))
+    }
+    pub fn dismiss(&mut self) {
+        if self.fly != Fly::None {
+            self.pop.hide();
+            self.fly = Fly::None;
+            self.anchor = None;
+            self.hot = None;
+            self.popup_down = None;
+            self.cards.clear();
+            self.images.clear();
+            self.receiver = None;
+            self.hits.clear();
+            self.query.clear();
+            self.results.clear();
+            self.draw_bar();
+        }
+        self.hover_done = true;
+        self.left = Instant::now();
+    }
+    fn position(&mut self, w: f64, h: f64) {
+        let b = self.bar.frame;
+        let v = self.config.edge.vertical();
+        let panel = layout::popup(
+            self.config.edge,
+            b,
+            self.screen,
+            self.cell(self.anchor.unwrap_or(Item::Start)),
+            w.min(self.screen.w - if v { b.w } else { 0. }),
+            h.min(self.screen.h - if v { 0. } else { b.h }),
+            self.fly == Fly::Start,
+        );
+        self.pop.set(panel);
+    }
+    fn open(&mut self, fly: Fly, item: Item, focus: bool) {
+        if self.hidden {
+            self.hidden = false;
+            self.layout()
+        }
+        self.fly = fly;
+        self.anchor = Some(item);
+        self.hot = None;
+        self.hover_done = true;
+        self.offset = 0;
+        self.selected = 0;
+        self.month = 0;
+        self.opened = Instant::now();
+        let (w, h) = match fly {
+            Fly::None => return,
+            Fly::Tip => (
+                (self.tip.chars().count() as f64 * 13. + 20.).clamp(60., 600.),
+                30.,
+            ),
+            Fly::Start => {
+                if self.scanned.elapsed().as_secs() >= 60 {
+                    self.catalog = mac::catalog();
+                    self.scanned = Instant::now()
+                }
+                self.query.clear();
+                self.results = self.catalog.clone();
+                (658., 568.)
+            }
+            Fly::Preview => {
+                let n = self.card_count();
+                (
+                    n as f64 * 230. + 8.,
+                    if self.cards.len() > n { 210. } else { 178. },
+                )
+            }
+            Fly::Calendar => (354., 432.),
+            Fly::Actions => {
+                self.login = mac::login_status();
+                (366., 486.)
+            }
+            Fly::Sound => {
+                self.sound = sound::read();
+                (344., 118.)
+            }
+            Fly::Tray => (272., 202.),
+            Fly::View | Fly::Overflow | Fly::Navigate => {
+                self.results = if fly == Fly::Overflow {
+                    let count = self
+                        .cells
+                        .iter()
+                        .filter(|(i, _)| matches!(i, Item::App(_)))
+                        .count();
+                    self.apps.iter().skip(count).cloned().collect()
+                } else if fly == Fly::View {
+                    self.running.clone()
+                } else {
+                    self.apps.clone()
+                };
+                (332., 74. + (self.results.len().clamp(1, 10) as f64) * 42.)
+            }
+        };
+        self.position(w, h);
+        self.draw_popup();
+        self.draw_bar();
+        if !self.demo {
+            self.pop.show(focus, fly == Fly::Start)
+        }
+    }
+    pub fn switch(&mut self, fly: Fly, item: Item) {
+        let closing = self.fly == fly;
+        self.dismiss();
+        if !closing {
+            self.open(fly, item, true)
+        }
+    }
+    pub fn message(&mut self, msg: &str) {
+        self.dismiss();
+        self.tip = msg.into();
+        self.open(Fly::Tip, self.hover.unwrap_or(Item::Start), false)
+    }
+    pub fn start(&mut self) {
+        self.switch(Fly::Start, Item::Start)
+    }
+    fn desktop(&mut self) {
+        self.dismiss();
+        if self.desktop.is_empty() {
+            self.previous = mac::front();
+            self.desktop = mac::running()
+                .into_iter()
+                .filter(|a| !a.hidden && mac::can_quit(a) && mac::hide(a))
+                .collect();
+        } else {
+            for app in self.desktop.drain(..) {
+                mac::unhide(&app);
+                if app.pid == self.previous {
+                    mac::activate(&app);
+                }
+            }
+        }
+    }
+    pub fn card_count(&self) -> usize {
+        let available = self.screen.w
+            - if self.config.edge.vertical() {
+                self.bar.frame.w
+            } else {
+                0.
+            };
+        self.cards
+            .len()
+            .min((((available - 8.) / 230.).floor() as usize).clamp(1, 6))
+    }
+    fn request_previews(&mut self) {
+        self.preview_time = Instant::now();
+        if self.demo || !self.capture || !self.config.previews {
+            return;
+        }
+        let wins: Vec<_> = self
+            .cards
+            .iter()
+            .skip(self.offset)
+            .take(self.card_count())
+            .filter_map(|c| c.window.clone())
+            .collect();
+        let (tx, rx) = mpsc::channel();
+        windows::capture(&wins, tx);
+        self.receiver = Some(rx);
+    }
+    fn cards_for(&self, a: &App) -> Vec<Card> {
+        let mut cards = vec![];
+        for app in self.running.iter().filter(|p| p.path == a.path) {
+            let wins = windows::list(app.pid);
+            if wins.is_empty() {
+                cards.push(Card {
+                    app: app.clone(),
+                    window: None,
+                })
+            } else {
+                cards.extend(wins.into_iter().map(|window| Card {
+                    app: app.clone(),
+                    window: Some(window),
+                }))
+            }
+        }
+        cards
+    }
+    fn preview(&mut self, index: usize, cards: Vec<Card>, focus: bool) {
+        self.dismiss();
+        if cards.is_empty() {
+            return;
+        }
+        self.cards = cards;
+        self.open(Fly::Preview, Item::App(index), focus);
+        self.request_previews();
+    }
+    fn app_click(&mut self, index: usize, new: bool, cycle: bool) {
+        let Some(app) = self.apps.get(index).cloned() else {
+            return;
+        };
+        self.dismiss();
+        if new || !app.running() {
+            if !mac::launch(&app.path, new) {
+                self.message("アプリが見つかりません。右クリックでピン留めを外せます。")
+            }
+            return;
+        }
+        let cards = self.cards_for(&app);
+        if cards.len() > 1 && !cycle {
+            self.preview(index, cards, true);
+            return;
+        }
+        if cycle && cards.len() > 1 {
+            self.nav = (self.nav + 1) % cards.len();
+            self.raise(&cards[self.nav]);
+            return;
+        }
+        if let Some(card) = cards.first() {
+            if self.active == app.pid
+                && !app.hidden
+                && !card.window.as_ref().is_some_and(|w| w.minimized)
+                && !cycle
+            {
+                if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref())
+                    && ax.minimize(true)
+                {
+                    return;
+                }
+                mac::hide(&app);
+            } else {
+                self.raise(card);
+            }
+        } else {
+            mac::activate(&app);
+        }
+    }
+    fn raise(&self, card: &Card) {
+        mac::activate(&card.app);
+        if let Some(win) = &card.window
+            && let Some(ax) = &win.ax
+        {
+            ax.raise();
+        }
+    }
+    fn activate_item(&mut self, item: Item, new: bool, ctrl: bool) {
+        match item {
+            Item::Start | Item::Search => self.start(),
+            Item::View => self.switch(Fly::View, item),
+            Item::App(index) => self.app_click(index, new, ctrl),
+            Item::Clock => self.switch(Fly::Calendar, item),
+            Item::Actions => self.switch(Fly::Actions, item),
+            Item::Sound => self.switch(Fly::Sound, item),
+            Item::Tray => self.switch(Fly::Tray, item),
+            Item::Overflow => self.switch(Fly::Overflow, item),
+            Item::Desktop => self.desktop(),
+        }
+    }
+    fn over(&mut self, item: Item) {
+        self.hover_done = true;
+        if let Item::App(i) = item
+            && let Some(a) = self.apps.get(i)
+            && a.running()
+            && self.config.previews
+        {
+            let cards = self.cards_for(a);
+            if !cards.is_empty() {
+                self.preview(i, cards, false);
+                return;
+            }
+        }
+        self.tip = match item {
+            Item::Start => "スタート",
+            Item::Search => "検索",
+            Item::View => "タスク ビュー",
+            Item::App(i) => self.apps.get(i).map_or("", |a| a.name.as_str()),
+            Item::Clock => {
+                self.tip = format!(
+                    "{}年{}月{}日",
+                    self.time.year, self.time.month, self.time.day
+                );
+                self.open(Fly::Tip, item, false);
+                return;
+            }
+            Item::Actions => "クイック設定",
+            Item::Desktop => "デスクトップの表示",
+            Item::Tray => "隠れているインジケーターを表示します",
+            Item::Sound => "音量",
+            Item::Overflow => "その他のアプリ",
+        }
+        .to_string();
+        self.open(Fly::Tip, item, false)
+    }
+    fn tick(&mut self) {
+        let now = Instant::now();
+        let (x, y) = mac::mouse();
+        let b = self.bar.frame;
+        let p = self.pop.frame;
+        let inside = b.contains(x, y);
+        let in_pop = self.fly != Fly::None && p.contains(x, y);
+        if inside || in_pop {
+            self.left = now
+        }
+        if self.hidden && inside {
+            self.hidden = false;
+            self.layout();
+            return;
+        }
+        if !self.hidden
+            && self.config.auto_hide
+            && self.fly == Fly::None
+            && self.down.is_none()
+            && self.left.elapsed().as_millis() > 850
+        {
+            self.hidden = true;
+            self.layout();
+        }
+        if (x, y) != self.last_mouse || self.down.is_some() {
+            self.last_mouse = (x, y);
+            let hover = if inside {
+                self.item_at(x - b.x, b.y + b.h - y)
+            } else {
+                None
+            };
+            if self.hover != hover {
+                self.hover = hover;
+                self.over_since = now;
+                self.hover_done = false;
+                if self.fly == Fly::Tip
+                    || (self.fly == Fly::Preview
+                        && inside
+                        && hover.is_some()
+                        && self.anchor != hover)
+                {
+                    self.dismiss();
+                    self.hover_done = false;
+                }
+                self.draw_bar()
+            }
+            if self.fly != Fly::None {
+                let hot = if in_pop {
+                    self.hit_at(x - p.x, p.y + p.h - y)
+                } else {
+                    None
+                };
+                if self.hot != hot {
+                    self.hot = hot;
+                    self.draw_popup()
+                }
+            }
+        }
+        if self.fly == Fly::None
+            && !self.hover_done
+            && self.down.is_none()
+            && self.over_since.elapsed() >= Duration::from_millis(self.config.delay_ms)
+            && let Some(i) = self.hover
+        {
+            self.over(i)
+        }
+        if self.fly == Fly::Preview {
+            if !in_pop && !inside && self.left.elapsed().as_millis() > 320 {
+                self.dismiss()
+            } else {
+                let mut changed = false;
+                if let Some(rx) = &self.receiver {
+                    for (id, img) in rx.try_iter() {
+                        self.images.insert(id, img.ns_image());
+                        changed = true
+                    }
+                }
+                if changed {
+                    self.draw_popup()
+                }
+                if self.preview_time.elapsed().as_millis() > 1400 {
+                    self.request_previews()
+                }
+            }
+        } else if self.fly == Fly::Tip {
+            if (!inside && self.opened.elapsed().as_millis() > 1400)
+                || self.opened.elapsed().as_secs() > 5
+            {
+                self.dismiss()
+            }
+        } else if self.fly != Fly::None
+            && !self.pop.key()
+            && self.opened.elapsed().as_millis() > 300
+        {
+            self.dismiss()
+        }
+        if self.refreshed.elapsed() >= Duration::from_millis(500) {
+            self.refreshed = now;
+            let front = mac::front();
+            let apps = mac::running();
+            let time = Date::now();
+            let changed = apps != self.running;
+            let redraw = changed
+                || self.active != front
+                || self.time.minute != time.minute
+                || (self.config.seconds && time.second != self.time.second);
+            self.time = time;
+            self.active = front;
+            if changed && self.down.is_none() {
+                self.running = apps;
+                self.regroup();
+                if self.fly == Fly::Preview
+                    && self
+                        .cards
+                        .iter()
+                        .any(|c| !self.running.iter().any(|a| a.pid == c.app.pid))
+                {
+                    self.dismiss()
+                }
+            }
+            if redraw {
+                self.draw_bar()
+            }
+            if self.fly == Fly::Calendar {
+                self.draw_popup()
+            }
+            if self.fly == Fly::Sound && self.sound != sound::read() {
+                self.sound = sound::read();
+                self.draw_popup()
+            }
+        }
+        if self.check_permissions.elapsed().as_secs() >= 3 {
+            self.check_permissions = now;
+            let screen = Self::screen(&self.config);
+            if screen != self.screen {
+                self.dismiss();
+                self.screen = screen;
+                self.layout()
+            }
+            self.ax = windows::trusted();
+            self.capture = windows::screen_access();
+            if !self.have_keys && self.config.win_key != WinKey::Off {
+                self.have_keys = keys::listen(self.config.win_key)
+            }
+            if self.fly == Fly::Actions {
+                self.login = mac::login_status();
+                self.draw_popup()
+            }
+        }
+    }
+    pub fn rows(&self) -> usize {
+        let h = self.pop.frame.h;
+        match self.fly {
+            Fly::Start => (((h - 94.) / 38.).floor() as usize).max(1),
+            Fly::Preview => self.card_count().max(1),
+            _ => (((h - 74.) / 42.).round() as usize).max(1),
+        }
+    }
+    fn scroll(&mut self, amount: i32) {
+        let length = if self.fly == Fly::Preview {
+            self.cards.len()
+        } else {
+            self.results.len()
+        };
+        self.offset = self
+            .offset
+            .saturating_add_signed(amount as isize)
+            .min(length.saturating_sub(self.rows()));
+        self.selected = self
+            .selected
+            .max(self.offset)
+            .min(self.offset + self.rows() - 1);
+        if self.fly == Fly::Preview {
+            self.request_previews()
+        }
+        self.draw_popup();
+    }
+    fn step(&mut self, reverse: bool) {
+        let n = if self.fly == Fly::Preview {
+            self.cards.len()
+        } else {
+            self.results.len()
+        };
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected + if reverse { n - 1 } else { 1 }) % n;
+        if self.selected < self.offset {
+            self.offset = self.selected
+        }
+        if self.selected >= self.offset + self.rows() {
+            self.offset = self.selected + 1 - self.rows()
+        }
+        if self.fly == Fly::Preview {
+            self.request_previews()
+        }
+        self.draw_popup();
+    }
+    fn keyboard(&mut self, code: u16) {
+        match code {
+            53 => self.dismiss(),
+            123 | 126 => self.step(true),
+            124 | 125 | 48 => self.step(false),
+            36 | 76 => {
+                if self.fly == Fly::Preview {
+                    self.action(Hit::Card(self.selected), false)
+                } else if let Some(a) = self.results.get(self.selected) {
+                    self.action(Hit::Launch(a.path.clone()), false)
+                }
+            }
+            _ => {}
+        }
+    }
+    fn key(&mut self, key: Key) {
+        match key {
+            Key::Start => self.start(),
+            Key::Search => self.start(),
+            Key::Number(i, new) => {
+                if i < self.config.pins.len() {
+                    self.app_click(i, new, true)
+                }
+            }
+            Key::Step(reverse) => {
+                if self.fly != Fly::Navigate {
+                    self.switch(Fly::Navigate, Item::Start);
+                    if reverse {
+                        self.step(true)
+                    }
+                } else {
+                    self.step(reverse)
+                }
+            }
+            Key::Desktop => self.desktop(),
+            Key::Settings => self.settings_menu(),
+            Key::Tray => self.activate_item(Item::Tray, false, false),
+            Key::Actions => self.activate_item(Item::Actions, false, false),
+        }
+    }
+    pub fn action(&mut self, hit: Hit, new: bool) {
+        match hit {
+            Hit::Launch(path) => {
+                self.dismiss();
+                let app = self.running.iter().find(|a| a.path == path);
+                let ok = if new || app.is_none() {
+                    mac::launch(&path, new)
+                } else {
+                    mac::activate(app.unwrap())
+                };
+                if !ok {
+                    self.message("アプリを開けませんでした")
+                }
+            }
+            Hit::Card(i) => {
+                if let Some(c) = self.cards.get(i).cloned() {
+                    self.dismiss();
+                    self.raise(&c)
+                }
+            }
+            Hit::Close(i) => {
+                let Some(c) = self.cards.get(i).cloned() else {
+                    return;
+                };
+                self.dismiss();
+                if let Some(ax) = c.window.and_then(|w| w.ax) {
+                    if !ax.close() {
+                        self.message("このウィンドウを閉じられませんでした")
+                    }
+                } else {
+                    self.message("ウィンドウを閉じるには「アクセシビリティ」を許可してください")
+                }
+            }
+            Hit::Settings => self.settings_menu(),
+            Hit::Power => self.power_menu(),
+            Hit::Page(n) => self.scroll(n * self.rows() as i32),
+            Hit::Month(n) => {
+                self.month = (self.month + n).clamp(-1200, 1200);
+                self.draw_popup()
+            }
+            Hit::Today => {
+                self.month = 0;
+                self.draw_popup()
+            }
+            Hit::Toggle(k) => self.option(k),
+            Hit::Url(s) => {
+                self.dismiss();
+                mac::open_url(s);
+            }
+            Hit::Volume => {}
+            Hit::Mute => {
+                sound::set(None);
+                self.sound = sound::read();
+                self.draw_popup()
+            }
+            Hit::Access => {
+                self.dismiss();
+                mac::open_url(
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                );
+            }
+            Hit::Capture => {
+                self.dismiss();
+                if !windows::screen_access() {
+                    windows::request_screen()
+                }
+                if !windows::screen_access() {
+                    mac::open_url(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                    );
+                }
+            }
+            Hit::Login => {
+                self.dismiss();
+                if !mac::toggle_login() {
+                    self.message("ログイン項目を登録できませんでした")
+                }
+            }
+            Hit::Quit => self.quit(),
+            Hit::Start => self.start(),
+            Hit::Desktop => self.desktop(),
+            Hit::AllApps => {
+                self.offset = 0;
+                self.selected = 0;
+                self.draw_popup()
+            }
+        }
+    }
+    pub fn quit(&mut self) {
+        if !self.desktop.is_empty() {
+            self.desktop()
+        }
+        self.dismiss();
+        self.bar.hide();
+        unsafe {
+            let _: () = objc2::msg_send![&*mac::app(),terminate:std::ptr::null::<objc2::runtime::AnyObject>()];
+        }
+    }
+    fn volume(&mut self, x: f64) {
+        if let Some((_, b)) = self.hits.iter().find(|(h, _)| *h == Hit::Volume) {
+            sound::set(Some(((x - b.x) / b.w) as f32));
+            self.sound = sound::read();
+            self.draw_popup()
+        }
+    }
+    fn pop_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
+        let hit = self.hit_at(x, y);
+        match kind {
+            Pointer::Down => {
+                self.popup_down = hit.clone();
+                if hit == Some(Hit::Volume) {
+                    self.volume(x)
+                }
+            }
+            Pointer::Drag => {
+                if self.popup_down == Some(Hit::Volume) {
+                    self.volume(x)
+                }
+            }
+            Pointer::Up => {
+                if self.popup_down.take() == hit
+                    && let Some(h) = hit
+                {
+                    self.action(h, mods & (1 << 17) != 0)
+                }
+            }
+            Pointer::Right => match hit {
+                Some(Hit::Launch(path)) => {
+                    if let Some(a) = self
+                        .running
+                        .iter()
+                        .chain(&self.catalog)
+                        .chain(&self.apps)
+                        .find(|a| a.path == path)
+                        .cloned()
+                    {
+                        self.app_menu(a, None)
+                    }
+                }
+                Some(Hit::Card(i) | Hit::Close(i)) => {
+                    if let Some(c) = self.cards.get(i).cloned() {
+                        self.app_menu(c.app, c.window)
+                    }
+                }
+                _ => self.settings_menu(),
+            },
+            Pointer::Middle => match hit {
+                Some(Hit::Card(i)) => self.action(Hit::Close(i), false),
+                Some(Hit::Launch(path)) => self.action(Hit::Launch(path), true),
+                _ => {}
+            },
+            Pointer::Wheel(d) => {
+                let step = if d > 0. { -1 } else { 1 };
+                match self.fly {
+                    Fly::Calendar => self.action(Hit::Month(step), false),
+                    Fly::Start | Fly::Overflow | Fly::View | Fly::Preview | Fly::Navigate => {
+                        self.scroll(step)
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn bar_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
+        let item = self.item_at(x, y);
+        match kind {
+            Pointer::Down => {
+                if self.fly == Fly::Tip {
+                    self.dismiss()
+                }
+                self.down = Some((item.unwrap_or(Item::Overflow), x, y));
+                self.draw_bar()
+            }
+            Pointer::Drag => {
+                if let Some((Item::App(i), x0, y0)) = self.down
+                    && (x - x0).abs() + (y - y0).abs() > 5.
+                    && let Some(app) = self.apps.get(i)
+                {
+                    let to = match item {
+                        Some(Item::App(j)) => j,
+                        Some(Item::Start | Item::View | Item::Search) => 0,
+                        _ => self.config.pins.len(),
+                    };
+                    self.drag = Some((app.path.clone(), to.min(self.config.pins.len())));
+                    self.dismiss();
+                    self.draw_bar()
+                }
+            }
+            Pointer::Up => {
+                let down = self.down.take();
+                if let Some((path, to)) = self.drag.take() {
+                    if r(0., 0., self.bar.frame.w, self.bar.frame.h).contains(x, y) {
+                        self.config.reorder(path, to);
+                        self.save()
+                    }
+                } else if !self.config.locked
+                    && let Some((Item::Overflow, px, py)) = down
+                    && self.item_at(px, py).is_none()
+                {
+                    let (mx, my) = mac::mouse();
+                    let s = self.screen;
+                    let distances = [
+                        (mx - s.x, Edge::Left),
+                        (s.x + s.w - mx, Edge::Right),
+                        (my - s.y, Edge::Bottom),
+                        (s.y + s.h - my, Edge::Top),
+                    ];
+                    if let Some((dist, e)) =
+                        distances.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
+                        && dist < 64.
+                    {
+                        self.config.edge = e;
+                        self.save()
+                    }
+                } else if let Some(i) = item
+                    && let Some((d, px, py)) = down
+                    && i == d
+                    && self.item_at(px, py).is_some()
+                {
+                    self.activate_item(i, mods & (1 << 17) != 0, mods & (1 << 18) != 0);
+                } else {
+                    self.dismiss()
+                }
+                self.draw_bar()
+            }
+            Pointer::Middle => {
+                if let Some(Item::App(i)) = item {
+                    self.app_click(i, true, false)
+                }
+            }
+            Pointer::Right => match item {
+                Some(Item::App(i)) => {
+                    if let Some(a) = self.apps.get(i).cloned() {
+                        self.app_menu(a, None)
+                    }
+                }
+                Some(Item::Start) => self.start_menu(),
+                Some(Item::Sound) => self.action(Hit::Url(crate::menu::SOUND_URL), false),
+                _ => self.settings_menu(),
+            },
+            Pointer::Wheel(d) => {
+                if item == Some(Item::Sound)
+                    && let Some((value, _)) = sound::read()
+                {
+                    sound::set(Some(value + d.signum() as f32 * 0.02));
+                }
+                if let Some(Item::App(i)) = item {
+                    self.app_click(i, false, true)
+                }
+            }
+        }
+    }
+    pub fn handle(&mut self, event: Event) {
+        match event {
+            Event::Tick => self.tick(),
+            Event::Key(k) => self.key(k),
+            Event::Input(c) => self.keyboard(c),
+            Event::Outside => self.dismiss(),
+            Event::Menu(n) => {
+                if let Some(cmd) = self.menu_commands.get(n).cloned() {
+                    self.command(cmd)
+                }
+            }
+            Event::Text => {
+                if self.fly == Fly::Start {
+                    self.query = self.pop.text();
+                    self.offset = 0;
+                    self.selected = 0;
+                    self.results = model::search(&self.catalog, &self.query);
+                    self.draw_popup();
+                }
+            }
+            Event::Mouse(pop, x, y, k, m) => {
+                if pop {
+                    self.pop_mouse(x, y, k, m)
+                } else {
+                    self.bar_mouse(x, y, k, m)
+                }
+            }
+        }
+    }
+}
+
+pub fn snapshots() {
+    let mut bar = Bar::new(PathBuf::new(), true);
+    std::fs::create_dir_all("target/shots").unwrap();
+    bar.screen = r(0., 0., 1200., 800.);
+    for (i, app) in bar.apps.iter_mut().enumerate() {
+        app.pid = if i == 0 || i == 2 { 100 + i as i32 } else { 0 }
+    }
+    bar.active = 100;
+    bar.running = bar.apps.iter().filter(|a| a.running()).cloned().collect();
+    bar.time = Date {
+        year: 2026,
+        month: 12,
+        day: 13,
+        hour: 14,
+        minute: 30,
+        second: 0,
+    };
+    bar.layout();
+    bar.bar.snapshot("target/shots/bar.png");
+    for (name, fly, item) in [
+        ("start", Fly::Start, Item::Start),
+        ("actions", Fly::Actions, Item::Actions),
+        ("calendar", Fly::Calendar, Item::Clock),
+        ("view", Fly::View, Item::View),
+        ("tray", Fly::Tray, Item::Tray),
+        ("sound", Fly::Sound, Item::Sound),
+    ] {
+        bar.dismiss();
+        bar.open(fly, item, false);
+        bar.pop.snapshot(&format!("target/shots/{name}.png"));
+        if fly == Fly::Start {
+            bar.query = "mail".into();
+            bar.results = model::search(&bar.catalog, &bar.query);
+            bar.draw_popup();
+            bar.pop.snapshot("target/shots/search.png");
+        }
+    }
+    bar.preview(
+        0,
+        vec![Card {
+            app: bar.apps[0].clone(),
+            window: None,
+        }],
+        false,
+    );
+    bar.pop.snapshot("target/shots/preview.png");
+    bar.dismiss();
+    bar.config.edge = Edge::Left;
+    bar.config.light = true;
+    bar.layout();
+    bar.bar.snapshot("target/shots/left.png");
+}
