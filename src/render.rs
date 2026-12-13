@@ -200,6 +200,7 @@ impl Bar {
         }
         s
     }
+    #[cfg(debug_assertions)]
     pub fn guide_scene(&mut self) -> Scene {
         let mut s = self.bar_scene();
         let width = self.bar.frame.w;

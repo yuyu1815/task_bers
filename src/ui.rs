@@ -1,5 +1,6 @@
 mod launch;
 mod peek;
+#[cfg(debug_assertions)]
 mod shots;
 use crate::{
     Event, Pointer,
@@ -12,6 +13,7 @@ use crate::{
     windows::{self, Preview, Window},
 };
 use launch::{Category, Launcher};
+#[cfg(debug_assertions)]
 pub use shots::snapshots;
 use std::{
     collections::HashMap,
@@ -1709,6 +1711,7 @@ impl Bar {
 
 /// Integration check of the real capture path. Only the temporary TenBar
 /// calendar is selected. No desktop images or user windows are written.
+#[cfg(debug_assertions)]
 pub fn check_capture() -> Result<(), String> {
     if !windows::screen_access() {
         return Err("screen capture permission unavailable".into());
@@ -1739,6 +1742,7 @@ pub fn check_capture() -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(debug_assertions)]
 fn check_size(own: &Window, detail: bool) -> Result<(f64, f64), String> {
     let (tx, rx) = mpsc::channel();
     let start = Instant::now();

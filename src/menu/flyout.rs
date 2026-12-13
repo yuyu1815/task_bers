@@ -96,14 +96,17 @@ pub struct Menu {
     selected: Option<usize>,
     child_down: Option<usize>,
     dwell: Option<(usize, Instant)>,
+    keyboard_at: Option<(f64, f64)>,
 }
 impl Menu {
+    #[cfg(debug_assertions)]
     pub(crate) fn snapshot_child(&self, file: &str) {
         assert!(self.parent.is_some());
         self.child.as_ref().unwrap().snapshot(file);
     }
     pub fn reset(&mut self) {
         self.close_child();
+        self.keyboard_at = None;
         self.rows.clear();
         self.dwell = None;
         self.app_icon = None;
@@ -227,6 +230,12 @@ impl Bar {
         self.draw_popup();
     }
     pub fn track_menu(&mut self, x: f64, y: f64) {
+        // A stationary pointer must not undo a Left/Escape command by
+        // reopening the submenu after the ordinary hover delay.
+        if self.menu.keyboard_at == Some((x, y)) {
+            return;
+        }
+        self.menu.keyboard_at = None;
         if self.menu.parent.is_some()
             && let Some(panel) = &self.menu.child
             && panel.frame.contains(x, y)
@@ -303,6 +312,8 @@ impl Bar {
         }
     }
     pub fn menu_key(&mut self, code: u16) {
+        self.menu.keyboard_at = Some(crate::mac::mouse());
+        self.menu.dwell = None;
         let theme = Theme::new(self.config.light);
         if let Some(parent) = self.menu.parent {
             match code {

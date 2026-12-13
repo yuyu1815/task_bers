@@ -36,7 +36,7 @@ check_space
 run_cargo() {
     if [[ $mode == check ]]; then
         cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked &&
-        cargo run --locked -- --snapshots &&
+        cargo build --locked && ./scripts/render-guide.sh &&
         { if command -v node >/dev/null; then node tests/guide.mjs; fi; }
     else
         cargo build --release --locked

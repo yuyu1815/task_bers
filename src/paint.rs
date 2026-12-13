@@ -96,6 +96,7 @@ impl Scene {
     pub fn image(&mut self, a: Rect, img: Id) {
         self.0.push(Paint::Image(a, img, NSRect::default()))
     }
+    #[cfg(debug_assertions)]
     pub fn detail(&mut self, x: f64, y: f64, part: Rect, img: Id) {
         let size: NSSize = unsafe { msg_send![&*img, size] };
         let src = r(part.x, size.height - part.y - part.h, part.w, part.h);

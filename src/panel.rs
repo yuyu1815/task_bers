@@ -451,17 +451,20 @@ impl Panel {
             timer
         }
     }
+    #[cfg(debug_assertions)]
     pub fn test_level(&self) {
         unsafe {
             let _: () = msg_send![&*self.win,setLevel:0isize];
             let _: () = msg_send![&*self.win, display];
         }
     }
+    #[cfg(debug_assertions)]
     pub fn number(&self) -> u32 {
         self.win.windowNumber() as u32
     }
     /// Exercise the actual delegate through the Objective-C runtime with
     /// an in-memory editor. No event is posted to the user's applications.
+    #[cfg(debug_assertions)]
     pub fn check_editor(&self) {
         use objc2_foundation::NSRange;
         unsafe {
@@ -485,6 +488,7 @@ impl Panel {
             let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
         }
     }
+    #[cfg(debug_assertions)]
     fn bitmap(&self) -> Id {
         unsafe {
             let a = self.view.bounds();
@@ -496,6 +500,7 @@ impl Panel {
         }
     }
     /// Render only our off-screen view, with no access to the desktop.
+    #[cfg(debug_assertions)]
     pub fn illustration(&self) -> Id {
         unsafe {
             let raw: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
@@ -504,9 +509,14 @@ impl Panel {
             image
         }
     }
+    #[cfg(debug_assertions)]
     pub fn snapshot(&self, file: &str) {
         unsafe {
             let rep = self.bitmap();
+            // Don't ship a machine-specific display profile in the guide.
+            let srgb: Id = msg_send![class!(NSColorSpace), sRGBColorSpace];
+            let standard: Option<Id> = msg_send![&*rep,bitmapImageRepByConvertingToColorSpace:&*srgb,renderingIntent:0isize];
+            let rep = standard.expect("convert guide image to sRGB");
             let props: Id = msg_send![class!(NSDictionary), dictionary];
             let data: Id = msg_send![&*rep,representationUsingType:4usize,properties:&*props];
             let ok: bool = msg_send![&*data,writeToFile:&*ns(file),atomically:true];

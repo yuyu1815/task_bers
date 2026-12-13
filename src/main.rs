@@ -64,7 +64,8 @@ fn main() {
         let app = mac::app();
         let _: bool = msg_send![&*app,setActivationPolicy:1isize];
         let _: () = msg_send![&*app, finishLaunching];
-        if std::env::args().nth(1).as_deref() == Some("--permissions") {
+        let option = std::env::args().nth(1);
+        if option.as_deref() == Some("--permissions") {
             // Preflight only. No event tap, AX enumeration, screen content,
             // new permission requests, or changes to the running instance.
             for (name, allowed) in [
@@ -83,7 +84,8 @@ fn main() {
             }
             return;
         }
-        if std::env::args().nth(1).as_deref() == Some("--diagnose") {
+        #[cfg(debug_assertions)]
+        if option.as_deref() == Some("--diagnose") {
             println!(
                 "screens={:?} apps={} catalog={} accessibility={} capture={} login={} volume={:?}",
                 mac::screens(),
@@ -104,11 +106,13 @@ fn main() {
             }
             return;
         }
-        if std::env::args().nth(1).as_deref() == Some("--snapshots") {
+        #[cfg(debug_assertions)]
+        if option.as_deref() == Some("--snapshots") {
             ui::snapshots();
             return;
         }
-        if std::env::args().nth(1).as_deref() == Some("--check-capture") {
+        #[cfg(debug_assertions)]
+        if option.as_deref() == Some("--check-capture") {
             if let Err(e) = ui::check_capture() {
                 eprintln!("Preview check: {e}");
                 std::process::exit(1)
