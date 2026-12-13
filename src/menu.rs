@@ -333,7 +333,7 @@ impl Bar {
         .into_iter()
         .map(|(s, e)| self.row(s, Command::Edge(e), e == c.edge))
         .collect();
-        let search = [
+        let mut search: Vec<Row> = [
             ("検索ボックスを表示", Search::Box),
             ("検索アイコンを表示", Search::Icon),
             ("表示しない", Search::Off),
@@ -341,6 +341,12 @@ impl Bar {
         .into_iter()
         .map(|(s, e)| self.row(s, Command::Search(e), e == c.search))
         .collect();
+        search.push(Row::sep());
+        search.push(self.row(
+            "最近追加されたものを表示",
+            Command::Action(Hit::Toggle(Added)),
+            c.show_added,
+        ));
         let mut displays =
             vec![self.row("メインディスプレイ", Command::Display(0), c.display == 0)];
         for (id, title, _) in mac::screens() {
@@ -446,6 +452,7 @@ impl Bar {
             Auto => &mut c.auto_hide,
             Fullscreen => &mut c.hide_fullscreen,
             Fit => &mut c.fit_windows,
+            Added => &mut c.show_added,
             Light => &mut c.light,
             Transparent => &mut c.transparent,
             Expand => &mut c.quick_expanded,

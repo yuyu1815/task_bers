@@ -59,6 +59,8 @@ impl Entry {
 #[derive(Default)]
 pub struct Launcher {
     pub index: Vec<Row>,
+    added: Option<Vec<usize>>,
+    expanded: bool,
     pub alphabet: bool,
     pub rail: bool,
     rail_since: Option<Instant>,
@@ -83,16 +85,32 @@ impl Bar {
     pub(super) fn prepare_launcher(&mut self) -> (f64, f64) {
         if self.scanned.elapsed().as_secs() >= 60 && !self.demo {
             self.catalog = mac::catalog();
+            self.launcher.added = None;
             self.scanned = Instant::now();
         }
         let recent = std::mem::take(&mut self.launcher.recent);
         self.launcher = Launcher {
             recent,
+            added: self.launcher.added.take(),
             ..Launcher::default()
         };
         self.query.clear();
         if self.fly == Fly::Start {
-            self.launcher.index = launcher::index(&self.catalog);
+            if self.config.show_added && self.launcher.added.is_none() {
+                self.launcher.added = Some(if self.demo {
+                    ["Calculator", "Maps", "Photos", "Calendar"]
+                        .into_iter()
+                        .filter_map(|name| {
+                            self.catalog
+                                .iter()
+                                .position(|a| a.path.ends_with(&format!("/{name}.app")))
+                        })
+                        .collect()
+                } else {
+                    mac::recently_added(&self.catalog)
+                });
+            }
+            self.rebuild_index();
             let width = if self.config.tiles.is_empty() {
                 GRID
             } else {
@@ -103,6 +121,27 @@ impl Bar {
             self.find();
             (818., 668.)
         }
+    }
+    fn rebuild_index(&mut self) {
+        let added = if self.config.show_added {
+            self.launcher.added.as_deref().unwrap_or_default()
+        } else {
+            &[]
+        };
+        self.launcher.index = launcher::with_added(&self.catalog, added, self.launcher.expanded);
+    }
+    pub(super) fn fold_added(&mut self) {
+        self.launcher.expanded = !self.launcher.expanded;
+        self.rebuild_index();
+        self.hot = None;
+        self.selected = self
+            .launcher
+            .index
+            .iter()
+            .position(|row| *row == Row::Fold)
+            .unwrap_or(0);
+        self.offset = self.selected.saturating_sub(self.rows() - 1);
+        self.draw_popup();
     }
     pub(crate) fn search_box(&self) -> Option<Rect> {
         self.cells
@@ -258,7 +297,7 @@ impl Bar {
         if self.fly == Fly::Start {
             self.launcher.alphabet = false;
             self.launcher.rail = false;
-            while matches!(self.launcher.index[next], Row::Header(_)) {
+            while matches!(self.launcher.index[next], Row::Header(_) | Row::Added) {
                 next = (next + if reverse { n - 1 } else { 1 }) % n;
             }
         }
@@ -277,6 +316,8 @@ impl Bar {
             if let Some(e) = self.launcher.found.get(self.selected) {
                 self.action(e.action.clone(), false);
             }
+        } else if self.launcher.index.get(self.selected) == Some(&Row::Fold) {
+            self.fold_added();
         } else if let Some(Row::App(i)) = self.launcher.index.get(self.selected) {
             self.action(Hit::Launch(self.catalog[*i].path.clone()), false);
         }
@@ -362,6 +403,26 @@ impl Bar {
                 };
                 let b = r(54., 6. + j as f64 * ROW, 251., ROW);
                 match row {
+                    Row::Added => {
+                        s.text(
+                            b.at(10., 0., b.w - 12., ROW),
+                            "最近追加されたもの",
+                            t.fg,
+                            13.,
+                        );
+                    }
+                    Row::Fold => {
+                        if self.hit(Hit::Fold, b) || self.launcher.keyboard && self.selected == i {
+                            s.fill(b, hover)
+                        }
+                        let (label, x, g) = if self.launcher.expanded {
+                            ("折りたたむ", 84., "tray")
+                        } else {
+                            ("展開", 41., "down")
+                        };
+                        s.text(b.at(10., 0., b.w - 12., ROW), label, t.fg, 13.);
+                        s.glyph(g, b.at(x, 12., 12., 12.), t.fg);
+                    }
                     Row::Header(c) => {
                         if self.hit(Hit::Letter(c), b) {
                             s.fill(b, hover)
@@ -370,7 +431,7 @@ impl Bar {
                     }
                     Row::App(k) => {
                         let app = self.catalog[k].clone();
-                        let on = self.hit(Hit::Launch(app.path.clone()), b);
+                        let on = self.hit(Hit::Index(i, app.path.clone()), b);
                         if on || self.launcher.keyboard && self.selected == i {
                             s.fill(b, hover);
                         }

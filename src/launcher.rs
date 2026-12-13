@@ -39,6 +39,8 @@ pub fn heading(name: &str) -> char {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    Added,
+    Fold,
     Header(char),
     App(usize),
 }
@@ -55,6 +57,24 @@ pub fn index(apps: &[App]) -> Vec<Row> {
             rows.extend(items.into_iter().map(Row::App));
         }
     }
+    rows
+}
+
+pub fn with_added(apps: &[App], added: &[usize], expanded: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut items = added.iter().copied().filter(|i| *i < apps.len()).peekable();
+    if items.peek().is_some() {
+        rows.push(Row::Added);
+        rows.extend(
+            items
+                .take(if expanded { usize::MAX } else { 3 })
+                .map(Row::App),
+        );
+        if added.len() > 3 {
+            rows.push(Row::Fold);
+        }
+    }
+    rows.extend(index(apps));
     rows
 }
 
@@ -106,6 +126,24 @@ mod tests {
         for i in 0..apps.len() {
             assert_eq!(rows.iter().filter(|r| **r == Row::App(i)).count(), 1);
         }
+    }
+    #[test]
+    fn added_section_has_three_slots_then_expands_but_does_not_remove_index_entries() {
+        let apps =
+            ["ABC", "DE", "メモ", "地図", "助手"].map(|n| App::new(format!("/{n}.app"), n.into()));
+        let plain = index(&apps);
+        assert_eq!(with_added(&apps, &[], false), plain);
+        let added = [4, 2, 0, 1];
+        let rows = with_added(&apps, &added, false);
+        assert_eq!(
+            &rows[..5],
+            &[Row::Added, Row::App(4), Row::App(2), Row::App(0), Row::Fold]
+        );
+        assert_eq!(&rows[5..], plain);
+        let rows = with_added(&apps, &added, true);
+        assert_eq!(rows[4], Row::App(1));
+        assert_eq!(&rows[6..], plain);
+        assert!(!with_added(&apps, &added[..3], false).contains(&Row::Fold));
     }
     #[test]
     fn tile_moves_and_capacity() {

@@ -256,6 +256,29 @@ pub fn catalog() -> Vec<App> {
     list
 }
 
+/// The directory entry date is distinct from the app's build or launch
+/// date. Only read application metadata, never documents or usage history.
+pub fn recently_added(apps: &[App]) -> Vec<usize> {
+    use objc2_foundation::{NSDate, NSURL, NSURLAddedToDirectoryDateKey};
+    let mut dates: Vec<_> = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, app)| {
+            if app.path.starts_with("/System/") || app.path == "/Applications/Safari.app" {
+                return None;
+            }
+            let url = NSURL::fileURLWithPath_isDirectory(&ns(&app.path), true);
+            let mut date = None;
+            unsafe { url.getResourceValue_forKey_error(&mut date, NSURLAddedToDirectoryDateKey) }
+                .ok()?;
+            let age = -date?.downcast::<NSDate>().ok()?.timeIntervalSinceNow();
+            (0.0..=30. * 86400.).contains(&age).then_some((age, i))
+        })
+        .collect();
+    dates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    dates.into_iter().take(12).map(|(_, i)| i).collect()
+}
+
 #[link(name = "ServiceManagement", kind = "framework")]
 unsafe extern "C" {}
 pub fn login_status() -> isize {

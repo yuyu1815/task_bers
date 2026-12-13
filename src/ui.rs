@@ -41,6 +41,8 @@ pub enum Fly {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
     Launch(String),
+    Index(usize, String),
+    Fold,
     Card(usize),
     Close(usize),
     Settings,
@@ -79,6 +81,7 @@ pub enum OptionKey {
     Auto,
     Fullscreen,
     Fit,
+    Added,
     Light,
     Transparent,
     Expand,
@@ -1229,7 +1232,7 @@ impl Bar {
     }
     pub fn action(&mut self, hit: Hit, new: bool) {
         match hit {
-            Hit::Launch(path) | Hit::Tile(_, path) => {
+            Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path) => {
                 self.dismiss();
                 let app = self.running.iter().find(|a| a.path == path);
                 let ok = if !new && let Some(app) = app {
@@ -1363,6 +1366,7 @@ impl Bar {
                 }
             }
             Hit::Pin(path, tile) => self.command(Command::Pin(path, tile)),
+            Hit::Fold => self.fold_added(),
             Hit::Letter(c) => self.letter(c),
             Hit::Category(c) => self.choose_category(c),
             Hit::Inspect(index) => {
@@ -1419,7 +1423,10 @@ impl Bar {
                 if self.popup_down == Some(Hit::Volume) {
                     self.volume(x)
                 } else if self.fly == Fly::Start
-                    && matches!(self.popup_down, Some(Hit::Launch(_) | Hit::Tile(_, _)))
+                    && matches!(
+                        self.popup_down,
+                        Some(Hit::Launch(_) | Hit::Index(_, _) | Hit::Tile(_, _))
+                    )
                 {
                     self.launcher.drag_target = match hit {
                         Some(Hit::Tile(i, _)) => Some(i),
@@ -1433,12 +1440,14 @@ impl Bar {
                 let down = self.popup_down.take();
                 self.launcher.drag_target = None;
                 if self.bar.frame.contains(mx, my)
-                    && let Some(Hit::Launch(path) | Hit::Tile(_, path)) = &down
+                    && let Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) =
+                        &down
                 {
                     self.pin_drop(path.clone())
                 } else if self.fly == Fly::Start
                     && down != hit
-                    && let Some(Hit::Launch(path) | Hit::Tile(_, path)) = &down
+                    && let Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) =
+                        &down
                     && let Some(Hit::Tile(to, _)) = &hit
                 {
                     tenbar::launcher::move_tile(&mut self.config.tiles, path.clone(), *to);
@@ -1451,7 +1460,7 @@ impl Bar {
                 }
             }
             Pointer::Right => match hit {
-                Some(Hit::Launch(path) | Hit::Tile(_, path)) => {
+                Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) => {
                     if let Some(a) = self
                         .running
                         .iter()
@@ -1472,7 +1481,7 @@ impl Bar {
             },
             Pointer::Middle => match hit {
                 Some(Hit::Card(i)) => self.action(Hit::Close(i), false),
-                Some(Hit::Launch(path) | Hit::Tile(_, path)) => {
+                Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) => {
                     self.action(Hit::Launch(path), true)
                 }
                 _ => {}
@@ -1684,6 +1693,11 @@ pub fn snapshots() {
             bar.action(Hit::Toggle(OptionKey::Expand), false);
         }
         if fly == Fly::Start {
+            let n = bar.launch_length();
+            bar.action(Hit::Fold, false);
+            assert_eq!(bar.launch_length(), n + 1);
+            bar.action(Hit::Fold, false);
+            assert_eq!(bar.launch_length(), n);
             bar.action(Hit::Rail, false);
             bar.pop.snapshot("target/shots/rail.png");
             bar.action(Hit::Rail, false);
