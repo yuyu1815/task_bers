@@ -216,3 +216,43 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod boundaries {
+    use super::*;
+    #[test]
+    fn visible_strip_and_anchors() {
+        let s = r(-1680., -1050., 1680., 1020.);
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            let c = Config {
+                edge,
+                ..Config::default()
+            };
+            let b = frame(&c, s, false);
+            let hidden = frame(&c, s, true);
+            let overlap = (hidden.x + hidden.w).min(s.x + s.w) - hidden.x.max(s.x);
+            let height = (hidden.y + hidden.h).min(s.y + s.h) - hidden.y.max(s.y);
+            assert_eq!(if edge.vertical() { overlap } else { height }, 2.);
+            let start = popup(edge, b, s, Rect::default(), 650., 530., true);
+            match edge {
+                Edge::Left => assert_eq!(start.x, b.x + b.w),
+                Edge::Right => assert_eq!(start.x + start.w, b.x),
+                Edge::Bottom => assert_eq!(start.y, b.y + b.h),
+                Edge::Top => assert_eq!(start.y + start.h, b.y),
+            }
+        }
+    }
+    #[test]
+    fn overflow_preserves_pinned_order() {
+        let c = Config::default();
+        let bar = frame(&c, r(0., 0., 1280., 720.), false);
+        let slots = items(&c, bar, 100);
+        let visible = slots
+            .iter()
+            .filter_map(|(i, _)| if let Item::App(j) = i { Some(*j) } else { None })
+            .collect::<Vec<_>>();
+        assert_eq!(visible, (0..visible.len()).collect::<Vec<_>>());
+        assert!(slots.iter().any(|(i, _)| *i == Item::Overflow));
+        assert!(!items(&c, bar, 2).iter().any(|(i, _)| *i == Item::Overflow));
+    }
+}

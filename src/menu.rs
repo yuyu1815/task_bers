@@ -171,6 +171,7 @@ impl Bar {
             self.action_row("タスク バーの設定", Hit::Settings),
             self.row("クイック設定とアクセス許可", Command::Quick, false),
             Row::sep(),
+            self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
         self.show_menu(&rows)
@@ -185,6 +186,7 @@ impl Bar {
                 Hit::Url("x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension"),
             ),
             Row::sep(),
+            self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
         self.bar.menu(&rows, point);
@@ -296,6 +298,7 @@ impl Bar {
                 mac::login_status() == 1,
             ),
             Row::sep(),
+            self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ]);
         self.show_menu(&rows)

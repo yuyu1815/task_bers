@@ -312,3 +312,75 @@ mod tests {
         assert_eq!(g[0].pid, 123);
     }
 }
+
+#[cfg(test)]
+mod edge_cases {
+    use super::*;
+    #[test]
+    fn modifier_side_lockout_and_input_cancellation() {
+        let mut state = SingleWin::default();
+        for side in [WinKey::Both, WinKey::Left, WinKey::Right, WinKey::Off] {
+            for key in [54u16, 55] {
+                assert!(!state.flags(side, key, true, false, Duration::ZERO));
+                let valid = side == WinKey::Both
+                    || (side == WinKey::Left && key == 55)
+                    || (side == WinKey::Right && key == 54);
+                assert_eq!(
+                    state.flags(side, key, false, false, Duration::from_millis(110)),
+                    valid
+                );
+                state.flags(side, key, true, false, Duration::ZERO);
+                state.cancel();
+                assert!(!state.flags(side, key, false, false, Duration::from_millis(120)));
+            }
+        }
+    }
+    #[test]
+    fn search_japanese_and_english() {
+        let list = [
+            App::new(
+                "/System/Applications/Calculator.app".into(),
+                "計算機".into(),
+            ),
+            App::new(
+                "/System/Applications/Calendar.app".into(),
+                "カレンダー".into(),
+            ),
+        ];
+        for q in ["計算機", "電卓", "CALC", "でんたく"] {
+            assert_eq!(search(&list, q), [list[0].clone()])
+        }
+        assert_eq!(search(&list, "Cal").len(), 2);
+        assert!(search(&list, "missing").is_empty());
+    }
+    #[test]
+    fn independent_pins_and_multiple_instances() {
+        let mut a = App::new("/Notes.app".into(), "メモ".into());
+        a.pid = 20;
+        let mut other = a.clone();
+        other.pid = 25;
+        let mut pins = vec![];
+        let tiles = vec![a.path.clone()];
+        toggle(&mut pins, &a.path);
+        assert_eq!(grouped(&pins, &[a.clone(), other], &[]), [a.clone()]);
+        toggle(&mut pins, &a.path);
+        assert!(pins.is_empty());
+        assert_eq!(tiles, [a.path]);
+    }
+    #[test]
+    fn sanitize_persisted_settings() {
+        let file = std::env::temp_dir().join(format!("tenbar-invalid-{}.json", std::process::id()));
+        fs::write(
+            &file,
+            br#"{"pins":["/A.app","/A.app","a","name.app","/tmp/file.txt"],"delay_ms":99999}"#,
+        )
+        .unwrap();
+        let c = Config::load(&file).unwrap();
+        assert_eq!(c.pins, ["/A.app"]);
+        assert_eq!(c.delay_ms, 2000);
+        assert_eq!(c.edge, Edge::Bottom);
+        fs::write(&file, b"{").unwrap();
+        assert!(Config::load(&file).is_err());
+        fs::remove_file(file).unwrap();
+    }
+}

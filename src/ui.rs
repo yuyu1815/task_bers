@@ -52,6 +52,7 @@ pub enum Hit {
     Volume,
     Mute,
     Access,
+    Help,
     Capture,
     Login,
     Quit,
@@ -366,7 +367,11 @@ impl Bar {
             ),
             Fly::Calendar => (354., 432.),
             Fly::Actions => {
-                self.login = mac::login_status();
+                if !self.demo {
+                    self.login = mac::login_status();
+                    self.capture = windows::screen_access();
+                    self.ax = windows::trusted();
+                }
                 (366., 486.)
             }
             Fly::Sound => {
@@ -973,6 +978,12 @@ impl Bar {
                     keys::request_access();
                 }
                 mac::open_url(crate::menu::INPUT_URL);
+            }
+            Hit::Help => {
+                self.dismiss();
+                if !mac::guide() {
+                    self.message("操作ガイドを開けませんでした")
+                }
             }
             Hit::Access => {
                 if !self.ax {

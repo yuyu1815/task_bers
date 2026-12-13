@@ -200,6 +200,9 @@ pub fn running() -> Vec<App> {
 }
 pub fn catalog() -> Vec<App> {
     let mut seen = HashSet::new();
+    let this_app = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.ancestors().nth(3).map(|p| p.to_path_buf()));
     let mut list = Vec::new();
     let home = std::env::var("HOME").unwrap_or_default();
     let mut dirs = vec![
@@ -225,7 +228,7 @@ pub fn catalog() -> Vec<App> {
                     }
                     continue;
                 }
-                if !seen.insert(p.to_string()) {
+                if this_app.as_deref() == Some(&path) || !seen.insert(p.to_string()) {
                     continue;
                 }
                 let display: Retained<NSString> = msg_send![&*files,displayNameAtPath:&*ns(p)];
@@ -258,5 +261,23 @@ pub fn toggle_login() -> bool {
             }
             _ => msg_send![&*item,registerAndReturnError:error],
         }
+    }
+}
+
+pub fn guide() -> bool {
+    let resource = std::env::current_exe().ok().and_then(|p| {
+        p.parent()?
+            .parent()
+            .map(|p| p.join("Resources/guide/guide.html"))
+    });
+    let path = resource
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| std::path::PathBuf::from("docs/guide.html"));
+    if !path.is_file() {
+        return false;
+    }
+    unsafe {
+        let url: Id = msg_send![class!(NSURL),fileURLWithPath:&*ns(&path.to_string_lossy())];
+        msg_send![&*workspace(),openURL:&*url]
     }
 }

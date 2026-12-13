@@ -19,6 +19,8 @@ if [[ ! -f target/TenBar.icns || bundle/TenBar.svg -nt target/TenBar.icns ]]; th
     iconutil -c icns "$icons" -o target/TenBar.icns
 fi
 cp target/TenBar.icns "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/guide"
+cp docs/guide.html docs/*.png "$app/Contents/Resources/guide/"
 codesign --force --sign "${TENBAR_SIGN_IDENTITY:--}" --timestamp=none "$app"
 codesign --verify --strict "$app"
 if [[ -e dist/TenBar.app ]]; then mv dist/TenBar.app "$stage/previous.app"; fi

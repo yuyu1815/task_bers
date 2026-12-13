@@ -597,6 +597,11 @@ impl Bar {
             t.hint,
             12.,
         );
+        let guide = r(w - 107., 12., 96., 34.);
+        if self.hit(Hit::Help, guide) {
+            s.fill(guide, t.hover)
+        }
+        s.center(guide, "操作ガイド  ↗", t.accent, 12.);
         for (i, (name, desc, on, action)) in [
             (
                 "Windows キー",
@@ -636,7 +641,9 @@ impl Bar {
                 b.at(b.w - 86., 0., 62., 58.),
                 if on {
                     "オン"
-                } else if i == 3 {
+                } else if i == 3 && self.login == 2 {
+                    "承認待ち"
+                } else if i == 3 || (i == 0 && self.config.win_key == tenbar::model::WinKey::Off) {
                     "オフ"
                 } else {
                     "未許可"
