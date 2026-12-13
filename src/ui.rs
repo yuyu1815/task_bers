@@ -112,7 +112,7 @@ pub struct Bar {
     indicators: indicators::Indicators,
     pub(crate) extra_links: windows::extras::Links,
     pub(crate) extra_action: Option<Receiver<windows::extras::ResultMessage>>,
-    file: PathBuf,
+    pub(crate) store: tenbar::storage::Store,
     pub demo: bool,
     pub bar: Panel,
     pub pop: Panel,
@@ -185,22 +185,10 @@ pub struct Bar {
 }
 impl Bar {
     pub fn new(file: PathBuf, demo: bool) -> Self {
-        let mut config = if demo {
-            Config::default()
+        let (mut config, store) = if demo {
+            (Config::default(), tenbar::storage::Store::default())
         } else {
-            match Config::load(&file) {
-                Ok(c) => c,
-                Err(e) => {
-                    if e.kind() != std::io::ErrorKind::NotFound {
-                        let backup =
-                            file.with_extension(format!("invalid-{}.json", std::process::id()));
-                        if std::fs::copy(&file, &backup).is_err() {
-                            eprintln!("Settings backup failed: {e}")
-                        }
-                    }
-                    Config::default()
-                }
-            }
+            tenbar::storage::Store::open(file)
         };
         let now = Instant::now();
         let power = if demo { Ok(None) } else { Battery::read() };
@@ -221,7 +209,7 @@ impl Bar {
             indicators: Default::default(),
             extra_links: Default::default(),
             extra_action: None,
-            file,
+            store,
             demo,
             bar,
             pop: Panel::new(true),
@@ -376,13 +364,13 @@ impl Bar {
         self.persist();
     }
     pub fn persist(&mut self) {
+        if !self.demo
+            && let Err(e) = self.store.put(&self.config)
+        {
+            eprintln!("Settings write: {e}");
+            self.message("設定は未保存です。バーの右クリックから保存を再試行できます");
+        }
         self.refresh_preferences();
-        if self.demo {
-            return;
-        }
-        if let Err(e) = self.config.save(&self.file) {
-            self.message(&format!("設定を保存できませんでした • {e}"));
-        }
     }
     pub fn item_at(&self, x: f64, y: f64) -> Option<Item> {
         layout::button_at(&self.cells, self.bar.frame, x, y)

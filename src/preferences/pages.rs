@@ -79,6 +79,19 @@ impl Row {
 
 impl Preferences {
     pub(super) fn content(&self, b: &Bar) -> Vec<Row> {
+        let mut rows = self.find_rows(b);
+        if b.store.dirty {
+            rows.insert(
+                0,
+                Row::new(
+                    "変更は未保存です。空き容量を確認して保存を再試行",
+                    Kind::Link(Operation::Run(Command::RetrySave)),
+                ),
+            );
+        }
+        rows
+    }
+    fn find_rows(&self, b: &Bar) -> Vec<Row> {
         if self.filter.trim().is_empty() {
             return self.page_rows(b, self.page);
         }

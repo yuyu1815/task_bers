@@ -193,13 +193,7 @@ impl Config {
         Ok(c)
     }
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let tmp = path.with_extension("tmp");
-        let data = serde_json::to_vec_pretty(self)?;
-        use std::io::Write;
-        let mut out = fs::File::create(&tmp)?;
-        out.write_all(&data)?;
-        out.sync_all()?;
-        fs::rename(tmp, path)
+        crate::storage::replace(path, &serde_json::to_vec_pretty(self)?)
     }
     pub fn reorder(&mut self, path: String, index: usize) {
         self.pins.retain(|p| *p != path);

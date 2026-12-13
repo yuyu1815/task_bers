@@ -194,7 +194,17 @@ impl Preferences {
         s
     }
     fn refresh(&mut self, b: &Bar) {
-        self.rows = self.content(b);
+        let rows = self.content(b);
+        if rows.len() != self.rows.len() {
+            self.down = None;
+            self.dropdown = None;
+            self.focus = None;
+            self.hot = None;
+            if b.store.dirty {
+                self.scroll = 0.;
+            }
+        }
+        self.rows = rows;
         self.draw(b);
     }
     fn visit(&mut self, b: &Bar, page: Page, remember: bool) {

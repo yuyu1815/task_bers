@@ -34,6 +34,7 @@ pub enum Command {
     Language(String),
     Notify(usize, bool),
     AddShortcut(String),
+    RetrySave,
     RemoveIndicator(usize),
     ExtraMenu(usize),
     Chord(Shortcut),
@@ -489,7 +490,7 @@ impl Bar {
         .into_iter()
         .map(|(label, mode)| self.row(label, Command::Search(mode), self.config.search == mode))
         .collect();
-        let rows = vec![
+        let mut rows = vec![
             Row::group("検索", search),
             self.row(
                 "タスク ビュー ボタンを表示",
@@ -511,6 +512,12 @@ impl Bar {
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
+        if self.store.dirty {
+            rows.insert(
+                0,
+                self.row("未保存の設定を再度保存する", Command::RetrySave, false),
+            );
+        }
         let p = mac::mouse();
         let point = (!self.demo && self.bar.frame.contains(p.0, p.1)).then_some(p);
         self.show_menu(rows, Item::Start, point)
@@ -586,6 +593,10 @@ impl Bar {
                 if self.fly == Fly::None && self.failed_keys.contains(&Some(choice)) {
                     self.message("ほかの操作と競合するキーは登録できませんでした");
                 }
+                return;
+            }
+            RetrySave => {
+                self.persist();
                 return;
             }
             AddShortcut(path) => {
