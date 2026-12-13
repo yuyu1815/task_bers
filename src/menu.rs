@@ -393,6 +393,11 @@ impl Bar {
                 c.previews,
             ),
             self.row(
+                "サムネイルに合わせて窓を拡大表示",
+                Command::Action(Hit::Toggle(WindowPeek)),
+                c.window_peek,
+            ),
+            self.row(
                 "端に合わせてデスクトップを表示",
                 Command::Action(Hit::Toggle(Peek)),
                 c.peek,
@@ -458,6 +463,7 @@ impl Bar {
             Expand => &mut c.quick_expanded,
             Previews => &mut c.previews,
             Peek => &mut c.peek,
+            WindowPeek => &mut c.window_peek,
             Labels => &mut c.labels,
             Seconds => &mut c.seconds,
             View => &mut c.show_view,

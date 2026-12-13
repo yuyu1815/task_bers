@@ -251,6 +251,12 @@ impl Image {
 }
 pub type Preview = (u32, Image);
 pub fn capture(wins: &[Window], send: Sender<Preview>) {
+    request(wins, send, (440., 280.))
+}
+pub fn peek(win: &Window, send: Sender<Preview>) {
+    request(std::slice::from_ref(win), send, (1920., 1200.))
+}
+fn request(wins: &[Window], send: Sender<Preview>, limit: (f64, f64)) {
     let wanted: Vec<_> = wins
         .iter()
         .filter(|w| w.id != 0)
@@ -277,7 +283,7 @@ pub fn capture(wins: &[Window], send: Sender<Preview>) {
                     msg_send![class!(SCContentFilter), alloc];
                 let filter: Id = msg_send![raw,initWithDesktopIndependentWindow:&*w];
                 let config: Id = msg_send![class!(SCStreamConfiguration), new];
-                let factor = (440. / width).min(280. / height);
+                let factor = (limit.0 / width).min(limit.1 / height).min(1.);
                 let _: () = msg_send![&*config,setWidth:((width*factor) as usize).max(2)];
                 let _: () = msg_send![&*config,setHeight:((height*factor) as usize).max(2)];
                 let _: () = msg_send![&*config,setShowsCursor:false];

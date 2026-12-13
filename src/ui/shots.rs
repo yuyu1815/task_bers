@@ -37,6 +37,7 @@ pub fn snapshots() {
     assert_eq!(bar.anchor, Some(Item::Tray));
     bar.keyboard(53);
     assert_eq!(bar.fly, Fly::None);
+    let mut examples = None;
     for (name, fly, item) in [
         ("start", Fly::Start, Item::Start),
         ("discover", Fly::Search, Item::Search),
@@ -80,7 +81,7 @@ pub fn snapshots() {
             assert_eq!(bar.fly, Fly::Search);
             let search = bar.pop.illustration();
             let input = bar.bar.illustration();
-            guide_panels(start, idle_bar, search, input);
+            examples = Some(guide_panels(start, idle_bar, search, input));
         }
     }
     bar.preview(
@@ -92,6 +93,7 @@ pub fn snapshots() {
         false,
     );
     bar.pop.snapshot("target/shots/preview.png");
+    window_examples(&mut bar, examples.unwrap());
     bar.app_menu(bar.apps[0].clone(), None);
     bar.pop.snapshot("target/shots/jump.png");
     bar.start_menu();
@@ -199,7 +201,7 @@ fn panel_checks(bar: &mut Bar) {
 
 /// Use the exact rendered Start, search result and bar for a three-step
 /// illustrated walkthrough. Keep the bottom row at its native 1:1 size.
-fn guide_panels(start: Id, idle: Id, search: Id, input: Id) {
+fn guide_panels(start: Id, idle: Id, search: Id, input: Id) -> [Id; 2] {
     let mut frame = Panel::new(true);
     let mut s = Scene::default();
     s.image(r(0., 0., 818., 668.), search.clone());
@@ -207,6 +209,7 @@ fn guide_panels(start: Id, idle: Id, search: Id, input: Id) {
     frame.set(r(0., 0., 818., 708.));
     frame.update(s);
     frame.snapshot("target/shots/search.png");
+    let result = frame.illustration();
     let mut s = Scene::default();
     let blue = 0x006cbb;
     let ink = 0x102a42;
@@ -264,4 +267,57 @@ fn guide_panels(start: Id, idle: Id, search: Id, input: Id) {
     frame.set(r(0., 0., 1200., 678.));
     frame.update(s);
     frame.snapshot("target/shots/overview.png");
+    [frame.illustration(), result]
+}
+
+/// Render the task switcher and hover states with our own guide pages
+/// as example document windows. Never call ScreenCaptureKit in demo mode.
+fn window_examples(bar: &mut Bar, examples: [Id; 2]) {
+    let cards: Vec<_> = [
+        (1, "TenBar 操作ガイド", r(0., 0., 1200., 678.)),
+        (2, "TenBar 検索の見本", r(0., 0., 818., 708.)),
+    ]
+    .into_iter()
+    .map(|(id, title, frame)| Card {
+        app: bar.apps[0].clone(),
+        window: Some(Window {
+            ax: None,
+            title: title.into(),
+            id,
+            minimized: false,
+            frame,
+        }),
+    })
+    .collect();
+    bar.dismiss();
+    bar.open(Fly::View, Item::View, false);
+    bar.cards = cards.clone();
+    bar.images = HashMap::from([(1, examples[0].clone()), (2, examples[1].clone())]);
+    bar.draw_popup();
+    bar.pop.snapshot("target/shots/view.png");
+    bar.preview(0, cards, false);
+    bar.images = HashMap::from([(1, examples[0].clone()), (2, examples[1].clone())]);
+    bar.hot = Some(Hit::Card(0));
+    bar.draw_popup();
+    let mut layer = Panel::preview_layer();
+    layer.set(bar.screen);
+    let mut scene = peek::surface(bar.screen, r(162., 42., 876., 495.), examples[0].clone());
+    scene.image(
+        r(
+            bar.pop.frame.x,
+            800. - bar.pop.frame.y - bar.pop.frame.h,
+            bar.pop.frame.w,
+            bar.pop.frame.h,
+        ),
+        bar.pop.illustration(),
+    );
+    scene.image(r(0., 760., 1200., 40.), bar.bar.illustration());
+    layer.update(scene);
+    layer.snapshot("target/shots/peek.png");
+    bar.hot = Some(Hit::Close(1));
+    bar.draw_popup();
+    assert_eq!(bar.hit_at(443., 17.), Some(Hit::Close(1)));
+    bar.pop.snapshot("target/shots/hover.png");
+    bar.dismiss();
+    assert!(bar.images.is_empty() && bar.receiver.is_none() && bar.peek_layer.is_none());
 }

@@ -320,6 +320,13 @@ pub fn guide() -> bool {
     }
 }
 
+pub fn primary_height() -> Option<f64> {
+    unsafe {
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        Some(bounds(msg_send![&**array(&screens).first()?, frame]).h)
+    }
+}
+
 /// Convert AppKit bottom-left coordinates to the top-left system AX uses.
 pub fn quartz_work_area(display: u32, bar: Rect) -> Option<(Rect, Rect)> {
     unsafe {

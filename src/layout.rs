@@ -477,3 +477,64 @@ fn fit_only_overlapping_maximized_windows() {
         None
     );
 }
+
+/// Place a Quartz window on a flipped AppKit panel. Clip naturally at that
+/// display's edges, even for a window spanning more than one screen.
+pub fn peek_rect(primary_height: f64, screen: Rect, window: Rect) -> Option<Rect> {
+    let local = r(
+        window.x - screen.x,
+        window.y - (primary_height - screen.y - screen.h),
+        window.w,
+        window.h,
+    );
+    let overlap = local.w > 0.
+        && local.h > 0.
+        && local.x < screen.w
+        && local.x + local.w > 0.
+        && local.y < screen.h
+        && local.y + local.h > 0.;
+    overlap.then_some(local)
+}
+#[test]
+fn peek_respects_menu_bars_and_negative_displays() {
+    let s = r(0., 0., 1440., 870.);
+    let w = r(130., 50., 800., 440.);
+    assert_eq!(peek_rect(900., s, w), Some(r(130., 20., 800., 440.)));
+    let left = r(-1680., 0., 1680., 1020.);
+    assert_eq!(peek_rect(900., left, w), None);
+    assert_eq!(
+        peek_rect(900., left, r(-1450., -90., 700., 520.)),
+        Some(r(230., 30., 700., 520.))
+    );
+    assert!(peek_rect(900., s, r(-40., 30., 80., 90.)).is_some());
+}
+
+/// Choose the display holding most of this window. A neighboring display
+/// may start above or to the left of the primary display.
+pub fn peek_display(
+    primary_height: f64,
+    displays: impl IntoIterator<Item = Rect>,
+    window: Rect,
+) -> Option<(Rect, Rect)> {
+    displays
+        .into_iter()
+        .filter_map(|screen| {
+            let local = peek_rect(primary_height, screen, window)?;
+            let w = (local.x + local.w).min(screen.w) - local.x.max(0.);
+            let h = (local.y + local.h).min(screen.h) - local.y.max(0.);
+            Some((w * h, screen, local))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, screen, local)| (screen, local))
+}
+#[test]
+fn peek_selects_display_with_largest_coverage() {
+    let left = r(-1440., 0., 1440., 870.);
+    let main = r(0., 0., 1440., 870.);
+    let (target, _) = peek_display(900., [main, left], r(-110., 50., 170., 300.)).unwrap();
+    assert_eq!(target, left);
+    assert_eq!(
+        peek_display(900., [main, left], r(2000., 0., 80., 90.)),
+        None
+    );
+}

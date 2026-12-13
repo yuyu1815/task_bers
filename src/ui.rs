@@ -1,4 +1,5 @@
 mod launch;
+mod peek;
 mod shots;
 use crate::{
     Event, Pointer,
@@ -88,6 +89,7 @@ pub enum OptionKey {
     Transparent,
     Expand,
     Previews,
+    WindowPeek,
     Peek,
     Labels,
     Seconds,
@@ -125,6 +127,7 @@ pub struct Bar {
     pub cards: Vec<Card>,
     pub images: HashMap<u32, Id>,
     receiver: Option<Receiver<Preview>>,
+    peek_layer: Option<peek::Layer>,
     pub query: String,
     pub results: Vec<App>,
     pub selected: usize,
@@ -218,6 +221,7 @@ impl Bar {
             cards: vec![],
             images: HashMap::new(),
             receiver: None,
+            peek_layer: None,
             query: String::new(),
             results: vec![],
             selected: 0,
@@ -374,6 +378,7 @@ impl Bar {
             self.hot = None;
             self.popup_down = None;
             self.cards.clear();
+            self.peek_layer = None;
             self.images.clear();
             self.receiver = None;
             self.hits.clear();
@@ -935,6 +940,7 @@ impl Bar {
                 if changed {
                     self.draw_popup()
                 }
+                self.update_peek(now, in_pop);
                 if self.preview_time.elapsed().as_millis()
                     > if self.fly == Fly::View { 2000 } else { 850 }
                 {
@@ -1053,7 +1059,11 @@ impl Bar {
                 self.work_area = Default::default();
             }
             self.ax = trusted;
-            self.capture = windows::screen_access();
+            let access = windows::screen_access();
+            if self.capture && !access && matches!(self.fly, Fly::Preview | Fly::View) {
+                self.dismiss();
+            }
+            self.capture = access;
             self.have_keys = keys::refresh(self.config.win_key);
             if self.fly == Fly::Actions {
                 self.login = mac::login_status();

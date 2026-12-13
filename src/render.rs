@@ -416,7 +416,10 @@ impl Bar {
         };
         let over = self.hit(Hit::Card(index), b);
         let close = b.at(b.w - 33., 0., 33., 30.);
-        let can_close = c.window.as_ref().is_some_and(|w| w.ax.is_some());
+        let can_close = c
+            .window
+            .as_ref()
+            .is_some_and(|w| self.demo || w.ax.is_some());
         let closing = can_close && self.hit(Hit::Close(index), close);
         if over || closing {
             s.fill(b, t.hover)

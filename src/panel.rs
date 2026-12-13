@@ -80,6 +80,8 @@ define_class!(
         fn entered(&self,_event:&NSEvent){dispatch(Event::Tick)}
         #[unsafe(method(mouseExited:))]
         fn exited(&self,_event:&NSEvent){dispatch(Event::Tick)}
+        #[unsafe(method(onLeave:))]
+        fn leave(&self,_note:&AnyObject){dispatch(Event::Outside)}
         #[unsafe(method(onWorkspace:))]
         fn workspace_changed(&self,_note:&AnyObject){dispatch(Event::Workspace)}
         #[unsafe(method(onExit:))]
@@ -170,6 +172,21 @@ pub struct Panel {
 impl Panel {
     pub fn new(popup: bool) -> Self {
         Self::create(popup, false)
+    }
+    /// A passive surface beneath both the bar and its thumbnails. Never
+    /// make this window key, and let clicks pass through to the desktop.
+    pub fn preview_layer() -> Self {
+        let panel = Self::create(true, false);
+        unsafe {
+            let _: () = msg_send![&*panel.win,setLevel:24isize];
+            let _: () = msg_send![&*panel.win,setHasShadow:false];
+            let _: () = msg_send![&*panel.win,setIgnoresMouseEvents:true];
+            let _: () = msg_send![&*panel.win,setOpaque:false];
+            let clear: Id = msg_send![class!(NSColor), clearColor];
+            let _: () = msg_send![&*panel.win,setBackgroundColor:&*clear];
+            panel.view.ivars().translucent.set(true);
+        }
+        panel
     }
     pub fn child() -> Self {
         Self::create(true, true)
@@ -378,6 +395,13 @@ impl Panel {
             let app_center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![&*app_center,addObserver:&*self.view,selector:sel!(onExit:),name:&*ns("NSApplicationWillTerminateNotification"),object:std::ptr::null::<AnyObject>()];
             let center: Id = msg_send![&*crate::mac::workspace(), notificationCenter];
+            for event in [
+                "NSWorkspaceActiveSpaceDidChangeNotification",
+                "NSWorkspaceSessionDidResignActiveNotification",
+                "NSWorkspaceWillSleepNotification",
+            ] {
+                let _: () = msg_send![&*center,addObserver:&*self.view,selector:sel!(onLeave:),name:&*ns(event),object:std::ptr::null::<AnyObject>()];
+            }
             for event in [
                 "LaunchApplication",
                 "TerminateApplication",
