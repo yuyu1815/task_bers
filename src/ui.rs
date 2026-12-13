@@ -663,10 +663,14 @@ impl Bar {
                 .sum::<usize>()
                 > 1
     }
-    fn cards_for(&self, a: &App) -> Vec<Card> {
+    pub(crate) fn cards_for(&self, a: &App) -> Vec<Card> {
         let mut cards = vec![];
-        for app in self.running.iter().filter(|p| p.path == a.path) {
-            let wins = windows::list(app.pid);
+        let mut group: Vec<_> = self.running.iter().filter(|p| p.path == a.path).collect();
+        group.sort_by_key(|app| app.pid != self.active);
+        let pids = group.iter().map(|app| app.pid).collect::<Vec<_>>();
+        let mut all = windows::for_apps(&pids);
+        for app in group {
+            let wins = all.remove(&app.pid).unwrap_or_default();
             if wins.is_empty() {
                 cards.push(Card {
                     app: app.clone(),

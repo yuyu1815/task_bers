@@ -40,6 +40,7 @@ pub enum Command {
     Window(windows::Ax, u8),
     Focus(App, windows::Ax),
     CloseWindows(Vec<windows::Ax>),
+    MinimizeGroup(Vec<windows::Ax>, bool),
     Find,
     HideOthers,
     Quick,
@@ -93,20 +94,33 @@ impl Bar {
         let pinned = self.config.pins.contains(path);
         let tile = self.config.tiles.contains(path);
         let mut rows = vec![];
+        let whole_group = win.is_none() && !self.demo && a.running();
         let wins = if let Some(win) = win {
-            vec![win]
-        } else if a.running() && !self.demo {
-            windows::list(a.pid)
+            vec![(a.clone(), win)]
+        } else if whole_group {
+            self.cards_for(&a)
+                .into_iter()
+                .filter_map(|c| c.window.map(|w| (c.app, w)))
+                .collect()
         } else {
             vec![]
         };
-        let windows: Vec<_> = wins.iter().filter_map(|w| w.ax.clone()).collect();
+        let windows: Vec<_> = wins.iter().filter_map(|(_, w)| w.ax.clone()).collect();
+        let instances: Vec<_> = if whole_group {
+            self.running
+                .iter()
+                .filter(|app| app.path == a.path && mac::can_quit(app))
+                .cloned()
+                .collect()
+        } else {
+            vec![]
+        };
         if !windows_only && windows.len() > 1 {
             rows.push(Row::new("ウィンドウ", 0, false));
-            for (i, w) in wins
+            for (i, (owner, w)) in wins
                 .iter()
                 .enumerate()
-                .filter(|(_, w)| w.ax.is_some())
+                .filter(|(_, (_, w))| w.ax.is_some())
                 .take(5)
             {
                 let label = if w.title.is_empty() {
@@ -117,7 +131,7 @@ impl Bar {
                 rows.push(
                     self.row(
                         label,
-                        Command::Focus(a.clone(), w.ax.clone().unwrap()),
+                        Command::Focus(owner.clone(), w.ax.clone().unwrap()),
                         false,
                     )
                     .icon("app"),
@@ -150,7 +164,7 @@ impl Bar {
         }
         if windows_only && windows.len() > 1 {
             let mut targets = vec![];
-            for (i, w) in wins.iter().enumerate() {
+            for (i, (owner, w)) in wins.iter().enumerate() {
                 if let Some(ax) = w.ax.clone() {
                     let title = if w.title.is_empty() {
                         format!("ウィンドウ {}", i + 1)
@@ -158,16 +172,30 @@ impl Bar {
                         w.title.clone()
                     };
                     targets.push(
-                        self.row(title, Command::Focus(a.clone(), ax), false)
+                        self.row(title, Command::Focus(owner.clone(), ax), false)
                             .icon("app"),
                     );
                 }
             }
             rows.push(Row::group("ウィンドウを選択", targets));
+            for (label, minimize) in [("すべて元に戻す", false), ("すべて最小化", true)]
+            {
+                rows.push(
+                    self.row(
+                        label,
+                        Command::MinimizeGroup(windows.clone(), minimize),
+                        false,
+                    )
+                    .icon(if minimize { "minimize" } else { "view" }),
+                );
+            }
         }
         if let Some(ax) = windows.first() {
-            let minimized = wins.first().is_some_and(|w| w.minimized);
-            if windows_only || windows.len() == 1 {
+            let minimized = wins
+                .iter()
+                .find(|(_, w)| w.ax.is_some())
+                .is_some_and(|(_, w)| w.minimized);
+            if windows.len() == 1 {
                 rows.push(
                     self.row(
                         if minimized {
@@ -205,10 +233,7 @@ impl Bar {
                 .icon("minimize"),
             );
             if mac::can_quit(&a) {
-                rows.push(
-                    self.row("強制終了…", Command::Terminate(a.clone(), true), false)
-                        .icon("force"),
-                );
+                rows.push(self.quit_row(&a, &instances, &wins, true));
             }
         }
         if !rows.is_empty() {
@@ -247,12 +272,79 @@ impl Bar {
             )
         }
         if a.running() && mac::can_quit(&a) {
-            rows.push(
-                self.row("アプリを終了", Command::Terminate(a, false), false)
-                    .icon("close"),
-            );
+            rows.push(self.quit_row(&a, &instances, &wins, false));
         }
         self.show_menu(rows, anchor, point);
+    }
+    /// A closing action on a thumbnail stays tied to that instance.
+    /// A grouped icon with different processes must let the user choose.
+    fn quit_row(
+        &mut self,
+        app: &App,
+        instances: &[App],
+        wins: &[(App, Window)],
+        force: bool,
+    ) -> Row {
+        let (label, icon) = if force {
+            ("強制終了…", "force")
+        } else {
+            ("アプリを終了", "close")
+        };
+        if instances.len() < 2 {
+            return self
+                .row(label, Command::Terminate(app.clone(), force), false)
+                .icon(icon);
+        }
+        let choices = instances
+            .iter()
+            .map(|target| {
+                let title = wins
+                    .iter()
+                    .find(|(owner, w)| owner.pid == target.pid && !w.title.is_empty())
+                    .map_or(target.name.as_str(), |(_, w)| w.title.as_str());
+                self.row(
+                    format!("{}  ·  {}", target.pid, title),
+                    Command::Terminate(target.clone(), force),
+                    false,
+                )
+                .icon(icon)
+            })
+            .collect();
+        Row::group(label, choices).icon(icon)
+    }
+    #[cfg(debug_assertions)]
+    pub(crate) fn check_group_commands(&mut self) {
+        self.prepare();
+        let first = self.apps[0].clone();
+        let second = App {
+            pid: first.pid + 55,
+            ..first.clone()
+        };
+        let instances = [first.clone(), second.clone()];
+        for force in [true, false] {
+            let row = self.quit_row(&first, &instances, &[], force);
+            assert_eq!(row.tag, 0);
+            assert_eq!(row.sub.len(), 2);
+            for (action, owner) in row.sub.iter().zip(&instances) {
+                assert!(
+                    matches!(&self.menu_commands[action.tag],Command::Terminate(target,f) if target==owner&& *f==force)
+                );
+            }
+            let selected = self.quit_row(&second, &[], &[], force);
+            assert!(
+                matches!(&self.menu_commands[selected.tag],Command::Terminate(target,f) if target==&second && *f==force)
+            );
+        }
+        let finder = App {
+            path: "/System/Library/CoreServices/Finder.app".into(),
+            ..first.clone()
+        };
+        assert!(!mac::can_quit(&finder));
+        let this = App {
+            pid: std::process::id() as i32,
+            ..first
+        };
+        assert!(!mac::can_quit(&this));
     }
     pub fn network_menu(&mut self) {
         let close = self.fly == Fly::Jump && self.anchor == Some(Item::Network);
@@ -536,8 +628,8 @@ impl Bar {
             Action(hit) => return self.action(hit, false),
             New(path) => return self.action(Hit::Launch(path), true),
             Terminate(app, force) => {
-                if !mac::quit(&app, force) && !force {
-                    self.message("終了できませんでした")
+                if let Err(e) = mac::quit(&app, force) {
+                    self.message(e)
                 }
                 return;
             }
@@ -555,6 +647,18 @@ impl Bar {
                 return;
             }
             Find => return self.switch(Fly::Search, Item::Search),
+            MinimizeGroup(list, minimize) => {
+                let mut failed = 0;
+                for ax in list {
+                    if !ax.minimize(minimize) {
+                        failed += 1
+                    }
+                }
+                if failed != 0 {
+                    self.message(&format!("{} 個のウィンドウを操作できませんでした", failed))
+                }
+                return;
+            }
             CloseWindows(list) => {
                 for ax in list {
                     if !ax.close() {

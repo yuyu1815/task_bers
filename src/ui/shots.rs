@@ -111,6 +111,7 @@ pub fn snapshots() {
     );
     bar.pop.snapshot("target/shots/preview.png");
     window_examples(&mut bar, examples.unwrap());
+    bar.check_group_commands();
     bar.app_menu(bar.apps[0].clone(), None);
     bar.pop.snapshot("target/shots/jump.png");
     bar.start_menu();

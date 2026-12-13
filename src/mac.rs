@@ -149,26 +149,35 @@ pub fn can_quit(a: &App) -> bool {
         && a.path != "/System/Library/CoreServices/Finder.app"
         && a.pid != std::process::id() as i32
 }
-pub fn quit(a: &App, force: bool) -> bool {
+/// Cancellation is a normal outcome. Surface a stale target or a rejected
+/// termination request to the caller without touching any other instance.
+pub fn quit(a: &App, force: bool) -> Result<(), &'static str> {
     if !can_quit(a) {
-        return false;
+        return Err("このアプリは終了できません");
     }
     if force
         && !confirm(
             &format!("「{}」を強制終了しますか？", a.name),
-            "保存していない変更は失われます。通常の終了ができない場合に使ってください。",
+            &format!(
+                "対象のプロセス番号は {} です。保存していない変更は失われます。通常の終了ができない場合に使ってください。",
+                a.pid
+            ),
             "強制終了",
         )
     {
-        return false;
+        return Ok(());
     }
-    process(a).is_some_and(|p| unsafe {
+    let target = process(a).ok_or("選択したアプリはすでに終了しています")?;
+    let requested: bool = unsafe {
         if force {
-            msg_send![&*p, forceTerminate]
+            msg_send![&*target, forceTerminate]
         } else {
-            msg_send![&*p, terminate]
+            msg_send![&*target, terminate]
         }
-    })
+    };
+    requested
+        .then_some(())
+        .ok_or("終了の要求を受け付けませんでした")
 }
 pub fn confirm(title: &str, detail: &str, action: &str) -> bool {
     unsafe {
