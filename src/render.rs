@@ -9,6 +9,15 @@ use tenbar::{
     model::Edge,
 };
 
+fn task_line(edge: Edge, b: Rect, full: bool) -> Rect {
+    let pad = if full { 0. } else { 3. };
+    match edge {
+        Edge::Left => b.at(0., pad, 3., b.h - 2. * pad),
+        Edge::Right => b.at(b.w - 3., pad, 3., b.h - 2. * pad),
+        Edge::Top => b.at(pad, 0., b.w - 2. * pad, 3.),
+        Edge::Bottom => b.at(pad, b.h - 3., b.w - 2. * pad, 3.),
+    }
+}
 impl Bar {
     pub fn draw_bar(&mut self) {
         let scene = self.bar_scene();
@@ -126,6 +135,29 @@ impl Bar {
                     },
                 ),
                 Overflow => s.center(b, "»", t.fg, 20.),
+                Settings => {
+                    let active = self.settings_task == Some(true);
+                    if active {
+                        s.fill(b, if over { t.active } else { t.hover });
+                    }
+                    let size = if small { 18. } else { 24. };
+                    let mut icon = b.center(size, size);
+                    if self.config.labels && (!v || b.w >= 104.) {
+                        icon.x = b.x + 10.;
+                        s.text(
+                            b.at(size + 19., 0., b.w - size - 23., b.h),
+                            "設定",
+                            t.fg,
+                            12.,
+                        );
+                    }
+                    if pressed {
+                        icon = icon.inset(1.);
+                    }
+                    s.fill(icon, BLUE);
+                    s.glyph("settings", icon.inset(3.), WHITE);
+                    s.fill(task_line(self.config.edge, b, active || hovered), t.accent);
+                }
                 App(i) => {
                     let a = self.apps[i].clone();
                     let active = a.running()
@@ -161,13 +193,7 @@ impl Bar {
                     }
                     s.image(icon, self.icon(&a.path));
                     if a.running() {
-                        let pad = if active || hovered { 0. } else { 3. };
-                        let line = match self.config.edge {
-                            Edge::Left => b.at(0., pad, 3., b.h - 2. * pad),
-                            Edge::Right => b.at(b.w - 3., pad, 3., b.h - 2. * pad),
-                            Edge::Top => b.at(pad, 0., b.w - 2. * pad, 3.),
-                            Edge::Bottom => b.at(pad, b.h - 3., b.w - 2. * pad, 3.),
-                        };
+                        let line = task_line(self.config.edge, b, active || hovered);
                         s.fill(line, t.accent);
                         if stacked && !v {
                             let gap = if hovered { 6. } else { 4. };

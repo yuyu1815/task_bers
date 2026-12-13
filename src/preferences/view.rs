@@ -165,7 +165,7 @@ impl Preferences {
         self.panel.update(s);
     }
     fn header(&mut self, s: &mut Scene, w: f64) {
-        let back = self.page.detail() || !self.previous.is_empty() || !self.filter.is_empty();
+        let back = self.page != Page::Home || !self.previous.is_empty() || !self.filter.is_empty();
         if back {
             let b = r(0., 0., 48., 32.);
             let over = self.control(s, Target::Back, b, true);

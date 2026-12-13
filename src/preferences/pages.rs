@@ -99,6 +99,7 @@ impl Preferences {
             tenbar::model::search_text(text)
                 .split_whitespace()
                 .collect::<String>()
+                .replace("とれー", "とれい")
         };
         let q = clean(&self.filter);
         let mut rows = vec![];
@@ -511,7 +512,9 @@ impl Preferences {
     fn extra_rows(&self, b: &Bar) -> Vec<Row> {
         let mut rows = vec![
             Row::text("上部のメニューバーにある対応項目を TenBar から呼び出せます。"),
-            Row::text("元のアイコンは上部に残ります。メニューが上部で開く場合があります。"),
+            Row::text(
+                "追加するとアプリのアイコンを表示します。元のアイコンとメニューは上部に残ります。",
+            ),
         ];
         if !b.ax {
             rows.push(Row::link("Mac のアクセシビリティを開く", Hit::Access));
@@ -565,6 +568,10 @@ impl Preferences {
                 }));
             }
         }
+        rows.push(Row::section("アプリを開くだけのとき"));
+        rows.push(Row::text(
+            "バーのアプリを右クリックして「通知領域に追加」を選べます。許可は不要です。",
+        ));
         rows.push(Row::section("関連設定"));
         rows.push(Row::open(Page::Icons));
         rows

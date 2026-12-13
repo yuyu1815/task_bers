@@ -32,8 +32,25 @@ pub(crate) fn run() {
     p.panel.snapshot("target/shots/test-combo.png");
     p.input(&mut bar, Input::Key(53));
     assert!(p.dropdown.is_none() && p.shown);
+    check_links(&mut p, &mut bar);
     exercise(&mut p, &mut bar);
-    p.close();
+    assert!(
+        bar.cells
+            .iter()
+            .any(|(i, _)| *i == tenbar::layout::Item::Settings)
+    );
+    p.previous.clear();
+    p.visit(&bar, Page::Taskbar, false);
+    click(&mut p, &mut bar, Target::Back);
+    assert_eq!(p.page, Page::Home);
+    bar.preferences = Some(p);
+    bar.command(Command::CloseSettings);
+    assert!(!bar.preferences_open());
+    assert!(
+        !bar.cells
+            .iter()
+            .any(|(i, _)| *i == tenbar::layout::Item::Settings)
+    );
     println!("Verified Settings pages, notification rows, scrolling and dropdown dismissal");
 }
 
@@ -58,7 +75,14 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
     assert_ne!(before.locked, bar.config.locked);
     click(p, bar, Item(0));
     assert_eq!(before, bar.config);
-    for q in ["時計", "音量", "Bluetooth", "システムトレー", "ログイン"] {
+    for q in [
+        "時計",
+        "音量",
+        "Bluetooth",
+        "システムトレー",
+        "システム トレイ",
+        "ログイン",
+    ] {
         p.panel.test_filter(q);
         p.input(bar, Input::Text);
         if q == "時計" {
@@ -181,4 +205,67 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
             }
         }
     }
+}
+
+// Simulate a result already returned from the worker. This uses the same
+// rows and switches as a live link, without enumerating any other process.
+fn check_links(p: &mut Preferences, bar: &mut Bar) {
+    let original = bar.config.clone();
+    let old_ax = bar.ax;
+    let fake = |id: &str, binding: u64| Source::Extra {
+        bundle: "demo.example".into(),
+        identifier: id.into(),
+        name: "テスト項目".into(),
+        path: "/System/Applications/Notes.app".into(),
+        menu: true,
+        binding,
+    };
+    let find = |p: &Preferences| {
+        p.rows
+            .iter()
+            .position(|r| matches!(r.kind, Kind::Indicator { .. }))
+    };
+    for src in [fake("id:example", 0), fake("session", 42)] {
+        bar.ax = false;
+        p.extras = vec![src.clone()];
+        p.visit(bar, Page::Extras, false);
+        assert_eq!(find(p), None);
+        bar.ax = true;
+        p.refresh(bar);
+        let row = find(p).unwrap();
+        click(p, bar, Target::Item(row));
+        let i = bar
+            .config
+            .tray
+            .iter()
+            .position(|e| e.source.current(&src))
+            .unwrap();
+        assert_eq!(bar.config.pins, original.pins);
+        assert!(bar.config.tray[i].visible);
+        assert!(matches!(p.rows[row].kind, Kind::Indicator { on: true, .. }));
+        // Only a stable identifier can be used after settings are read back.
+        let saved = serde_json::to_vec(&bar.config).unwrap();
+        bar.config = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(bar.config.tray[i].source.current(&src), !src.temporary());
+        if src.temporary() {
+            bar.config.tray[i].visible = false;
+            p.extras = vec![fake("session", 53)];
+            p.refresh(bar);
+            let pending = find(p).unwrap();
+            assert!(matches!(
+                p.rows[pending].kind,
+                Kind::Indicator { on: false, .. }
+            ));
+            click(p, bar, Target::Item(pending));
+            assert_eq!(bar.config.tray[i].source.binding(), 53);
+            assert!(!bar.config.tray[i].visible);
+        }
+        let remove = find(p).unwrap();
+        click(p, bar, Target::Item(remove));
+        assert_eq!(bar.config, original);
+        bar.ax = false;
+        p.poll(bar);
+        assert!(p.extras.is_empty());
+    }
+    bar.ax = old_ax;
 }

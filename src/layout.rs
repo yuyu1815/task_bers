@@ -35,6 +35,7 @@ pub enum Item {
     Search,
     View,
     App(usize),
+    Settings,
     Overflow,
     Tray,
     Extra(usize),
@@ -294,9 +295,57 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
     }
     result
 }
+
+/// A settings window is owned by the bar. It must never turn into a pin,
+/// a running process, or a candidate for the app termination menu. Give it
+/// the last visible task slot and leave displaced applications in Overflow.
+pub fn task_buttons(c: &Config, bar: Rect, apps: usize, settings: bool) -> Vec<(Item, Rect)> {
+    let mut cells = items(c, bar, apps + usize::from(settings));
+    if settings
+        && let Some((button, _)) = cells
+            .iter_mut()
+            .rev()
+            .find(|(i, _)| matches!(i, Item::App(_)))
+    {
+        *button = Item::Settings;
+    }
+    cells
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_task_does_not_create_or_renumber_applications() {
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            for labels in [true, false] {
+                for n in [0, 2, 18, 120] {
+                    let c = Config {
+                        edge,
+                        labels,
+                        ..Config::default()
+                    };
+                    let bar = frame(&c, r(-1024., 0., 1024., 720.), false);
+                    let cells = task_buttons(&c, bar, n, true);
+                    let apps = cells
+                        .iter()
+                        .filter_map(|(i, _)| match i {
+                            Item::App(i) => Some(*i),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(apps, (0..apps.len()).collect::<Vec<_>>());
+                    assert!(apps.len() <= n);
+                    assert_eq!(
+                        cells.iter().any(|(i, _)| *i == Item::Overflow),
+                        apps.len() < n
+                    );
+                    let prev = apps.last().map(|i| Item::App(*i));
+                    assert_eq!(navigate(&cells, prev, false, false), Some(Item::Settings));
+                    assert_eq!(task_buttons(&c, bar, n, false), items(&c, bar, n));
+                }
+            }
+        }
+    }
     #[test]
     fn layout_fits() {
         for len in [320., 400., 600., 768., 900., 1024., 1920., 2560.] {
@@ -434,7 +483,7 @@ pub fn navigate(
                         | Item::Actions
                 )
             } else {
-                matches!(item, Item::App(_) | Item::Overflow)
+                matches!(item, Item::App(_) | Item::Settings | Item::Overflow)
             };
             visible.then_some(*item)
         })

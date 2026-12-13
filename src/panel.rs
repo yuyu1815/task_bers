@@ -80,6 +80,8 @@ define_class!(
                 dispatch(Event::Preferences(PrefInput::Move(p.x,p.y)))
             }
         }
+        #[unsafe(method(preferenceFocus:))]
+        fn preference_focus(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Focus)) }
         #[unsafe(method(preferenceBlur:))]
         fn preference_blur(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Blur)) }
         #[unsafe(method(preferenceSizeChanged:))]
@@ -289,6 +291,7 @@ impl Panel {
                 let _: () = msg_send![&*win,setAcceptsMouseMovedEvents:true];
                 let _: () = msg_send![&*win,setMinSize:NSSize::new(540.,400.)];
                 let center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+                let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceFocus:),name:&*ns("NSWindowDidBecomeKeyNotification"),object:&*win];
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceBlur:),name:&*ns("NSWindowDidResignKeyNotification"),object:&*win];
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceSizeChanged:),name:&*ns("NSWindowDidResizeNotification"),object:&*win];
             }

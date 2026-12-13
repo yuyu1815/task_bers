@@ -49,7 +49,7 @@ impl Page {
             Colors => ("色", "paint", "ライト テーマ、透明効果"),
             Start => ("スタート", "tiles", "検索、最近追加されたもの"),
             Taskbar => ("タスク バー", "taskbar", "位置、表示、ボタンのサイズ"),
-            Area => ("通知領域", "tray", "システム トレイ、システム トレー、時計"),
+            Area => ("通知領域", "tray", "システム トレイ、時計、メニュー"),
             Preview => ("プレビュー", "view", "サムネイル、デスクトップ"),
             Keys => ("Windows キー", "keyboard", "単押し、ショートカット"),
             Access => ("アクセス許可", "lock", "入力監視、画面収録、自動起動"),
@@ -77,6 +77,7 @@ pub enum Input {
     Key(u16),
     FieldKey(u16),
     Resize,
+    Focus,
     Blur,
     Zoom,
     Close,
@@ -425,6 +426,38 @@ impl Bar {
             p.panel.show(true);
         }
         self.preferences = Some(p);
+        self.update_settings_task();
+    }
+    fn update_settings_task(&mut self) {
+        let next = self
+            .preferences
+            .as_ref()
+            .filter(|p| p.shown)
+            .map(|p| p.panel.key());
+        if self.settings_task != next {
+            let changed = self.settings_task.is_some() != next.is_some();
+            self.settings_task = next;
+            if changed {
+                self.refresh_tasks();
+                if next.is_none() && self.hover == Some(tenbar::layout::Item::Settings) {
+                    self.hover = None;
+                }
+            }
+            self.draw_bar();
+        }
+    }
+    pub fn toggle_preferences(&mut self) {
+        self.dismiss();
+        if let Some(p) = self.preferences.as_ref().filter(|p| p.shown)
+            && !self.demo
+        {
+            if p.panel.key() {
+                p.panel.minimize();
+            } else {
+                p.panel.show(true);
+            }
+            self.update_settings_task();
+        }
     }
     pub fn indicator_settings_open(&self) -> bool {
         self.preferences
@@ -454,6 +487,7 @@ impl Bar {
                 }
             }
             self.preferences = Some(p);
+            self.update_settings_task();
         }
     }
 }
@@ -468,6 +502,15 @@ impl Preferences {
     }
     fn perform(&mut self, b: &mut Bar, target: Target) {
         match target {
+            Target::Back
+                if self.previous.is_empty()
+                    && self.filter.is_empty()
+                    && !self.page.detail()
+                    && !self.compact_open
+                    && self.dropdown.is_none() =>
+            {
+                self.visit(b, Page::Home, false)
+            }
             Target::Back => self.back(b),
             Target::Close => self.close(),
             Target::Minimize => {
@@ -673,6 +716,7 @@ impl Preferences {
             Input::Key(code) => self.key(b, code, false),
             Input::FieldKey(code) => self.key(b, code, true),
             Input::Zoom => self.zoom(b),
+            Input::Focus => {}
             Input::Blur => {
                 self.down = None;
                 self.hot = None;

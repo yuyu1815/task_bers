@@ -109,6 +109,9 @@ pub struct Card {
 pub struct Bar {
     pub config: Config,
     pub preferences: Option<Box<crate::preferences::Preferences>>,
+    // Present while the window exists, including when minimized. Cache
+    // focus separately since Preferences is borrowed during layout changes.
+    pub(crate) settings_task: Option<bool>,
     indicators: indicators::Indicators,
     pub(crate) extra_links: windows::extras::Links,
     pub(crate) extra_action: Option<Receiver<windows::extras::ResultMessage>>,
@@ -207,6 +210,7 @@ impl Bar {
         Self {
             config,
             preferences: None,
+            settings_task: None,
             indicators: Default::default(),
             extra_links: Default::default(),
             extra_action: None,
@@ -336,7 +340,15 @@ impl Bar {
                 .iter()
                 .any(|a| a.pid == *pid && a.path == *path)
         });
-        self.cells = layout::items(&self.config, self.bar.frame, self.apps.len());
+        self.refresh_tasks();
+    }
+    pub(crate) fn refresh_tasks(&mut self) {
+        self.cells = layout::task_buttons(
+            &self.config,
+            self.bar.frame,
+            self.apps.len(),
+            self.settings_task.is_some(),
+        );
     }
     fn layout(&mut self) {
         if !self.demo {
@@ -801,6 +813,7 @@ impl Bar {
             Item::Search => self.search(),
             Item::View => self.switch(Fly::View, item),
             Item::App(index) => self.app_click(index, new, ctrl),
+            Item::Settings => self.toggle_preferences(),
             Item::Clock => self.switch(Fly::Calendar, item),
             Item::Actions => self.switch(Fly::Actions, item),
             Item::Sound => self.switch(Fly::Sound, item),
@@ -833,6 +846,7 @@ impl Bar {
             Item::Start => "スタート",
             Item::Search => "検索",
             Item::View => "タスク ビュー",
+            Item::Settings => "設定",
             Item::App(i) => self.apps.get(i).map_or("", |a| a.name.as_str()),
             Item::Clock => {
                 self.tip = format!(
@@ -1277,7 +1291,7 @@ impl Bar {
             self.dismiss();
             return;
         };
-        let tray = !matches!(item, Item::App(_) | Item::Overflow);
+        let tray = !matches!(item, Item::App(_) | Item::Settings | Item::Overflow);
         match code {
             53 => self.dismiss(),
             123 | 126 => self.navigate(tray, true),
@@ -1293,6 +1307,10 @@ impl Bar {
             109 | 110 => {
                 if let Some(i) = tenbar::tray::index(&self.config, item) {
                     self.indicator_menu(i, false);
+                    return;
+                }
+                if item == Item::Settings {
+                    self.settings_window_menu();
                     return;
                 }
                 if item == Item::Tray {
@@ -1890,6 +1908,7 @@ impl Bar {
                     }
                 }
                 Some(Item::Start) => self.start_menu(),
+                Some(Item::Settings) => self.settings_window_menu(),
                 Some(Item::Tray) => self.show_preferences(crate::preferences::Page::Icons),
                 _ => self.settings_menu(),
             },

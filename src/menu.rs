@@ -35,6 +35,7 @@ pub enum Command {
     Notify(usize, bool),
     AddShortcut(String),
     RetrySave,
+    CloseSettings,
     RemoveIndicator(usize),
     ExtraMenu(usize),
     Chord(Shortcut),
@@ -479,6 +480,18 @@ impl Bar {
         );
         self.show_menu(rows, if showing { anchor } else { Item::Tray }, point)
     }
+    pub fn settings_window_menu(&mut self) {
+        self.prepare();
+        let rows = vec![
+            self.action_row("設定", Hit::Preferences(crate::preferences::Page::Home))
+                .icon("settings"),
+            self.action_row("タスク バーの設定", Hit::Settings),
+            Row::sep(),
+            self.row("ウィンドウを閉じる", Command::CloseSettings, false)
+                .icon("close"),
+        ];
+        self.show_menu(rows, Item::Settings, None);
+    }
     pub fn settings_menu(&mut self) {
         use OptionKey::*;
         self.prepare();
@@ -595,6 +608,7 @@ impl Bar {
                 }
                 return;
             }
+            CloseSettings => return self.preferences_input(crate::preferences::Input::Close),
             RetrySave => {
                 self.persist();
                 return;
