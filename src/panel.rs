@@ -32,6 +32,12 @@ define_class!(
         fn first(&self,_event:&NSEvent)->bool{true}
         #[unsafe(method(drawRect:))]
         fn draw(&self,_dirty:NSRect){self.ivars().scene.borrow().draw()}
+        #[unsafe(method(draggingEntered:))]
+        fn enter_drop(&self,info:&AnyObject)->usize{usize::from(dropped_app(info).is_some())}
+        #[unsafe(method(performDragOperation:))]
+        fn accept_drop(&self,info:&AnyObject)->bool{
+            if let Some(path)=dropped_app(info){dispatch(Event::DropApp(path));true}else{false}
+        }
         #[unsafe(method(mouseDown:))]
         fn down(&self,e:&NSEvent){ self.pointer(e,Pointer::Down); }
         #[unsafe(method(mouseUp:))]
@@ -72,6 +78,22 @@ define_class!(
         fn on_timer(&self,_timer:&AnyObject){dispatch(Event::Tick)}
     }
 );
+fn dropped_app(info: &AnyObject) -> Option<String> {
+    unsafe {
+        let board: Id = msg_send![info, draggingPasteboard];
+        let url: Option<Id> = msg_send![class!(NSURL),URLFromPasteboard:&*board];
+        let file = url?;
+        let local: bool = msg_send![&*file, isFileURL];
+        if !local {
+            return None;
+        }
+        let path: Retained<NSString> = msg_send![&*file, path];
+        let path = path.to_string();
+        let app = std::path::Path::new(&path);
+        (app.is_absolute() && path.ends_with(".app") && app.join("Contents/Info.plist").is_file())
+            .then_some(path)
+    }
+}
 impl Canvas {
     fn pointer(&self, e: &NSEvent, kind: Pointer) {
         unsafe {
@@ -140,6 +162,10 @@ impl Panel {
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
             let area: Id = msg_send![raw,initWithRect:NSRect::default(),options:0x281usize,owner:&*view,userInfo:std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&*view,addTrackingArea:&*area];
+            if !popup {
+                let types: Id = msg_send![class!(NSArray),arrayWithObject:&*ns("public.file-url")];
+                let _: () = msg_send![&*view,registerForDraggedTypes:&*types];
+            }
             let field = if popup {
                 let raw: Allocated<AnyObject> = msg_send![class!(NSTextField), alloc];
                 let field: Id = msg_send![raw,initWithFrame:rect(r(0.,0.,100.,25.))];

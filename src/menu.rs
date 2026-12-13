@@ -255,6 +255,11 @@ impl Bar {
                 Command::Action(Hit::Toggle(Previews)),
                 c.previews,
             ),
+            self.row(
+                "端に合わせてデスクトップを表示",
+                Command::Action(Hit::Toggle(Peek)),
+                c.peek,
+            ),
             Row::sep(),
         ];
         for (s, n) in [("すぐに", 150), ("標準", 380), ("ゆっくり", 800)] {
@@ -303,6 +308,7 @@ impl Bar {
             Auto => &mut c.auto_hide,
             Light => &mut c.light,
             Previews => &mut c.previews,
+            Peek => &mut c.peek,
             Labels => &mut c.labels,
             Seconds => &mut c.seconds,
             View => &mut c.show_view,

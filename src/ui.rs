@@ -65,6 +65,7 @@ pub enum OptionKey {
     Auto,
     Light,
     Previews,
+    Peek,
     Labels,
     Seconds,
     View,
@@ -119,6 +120,8 @@ pub struct Bar {
     pub failed_keys: Vec<Key>,
     pub desktop: Vec<App>,
     previous: i32,
+    peeking: bool,
+    minimized: Vec<windows::Ax>,
     pub hidden: bool,
     over_since: Instant,
     left: Instant,
@@ -205,6 +208,8 @@ impl Bar {
             failed_keys: vec![],
             desktop: vec![],
             previous: 0,
+            peeking: false,
+            minimized: vec![],
             hidden: false,
             over_since: now,
             left: now,
@@ -407,21 +412,47 @@ impl Bar {
     pub fn start(&mut self) {
         self.switch(Fly::Start, Item::Start)
     }
+    fn showing_desktop(&self) -> bool {
+        !self.desktop.is_empty() || !self.minimized.is_empty()
+    }
     fn desktop(&mut self) {
         self.dismiss();
-        if self.desktop.is_empty() {
-            self.previous = mac::front();
-            self.desktop = mac::running()
-                .into_iter()
-                .filter(|a| !a.hidden && mac::can_quit(a) && mac::hide(a))
-                .collect();
-        } else {
-            for app in self.desktop.drain(..) {
-                mac::unhide(&app);
-                if app.pid == self.previous {
-                    mac::activate(&app);
+        if self.peeking {
+            self.peeking = false;
+            return;
+        }
+        if self.showing_desktop() {
+            self.restore_desktop();
+            return;
+        }
+        self.previous = mac::front();
+        for app in mac::running().into_iter().filter(|a| !a.hidden) {
+            if mac::can_quit(&app) {
+                if mac::hide(&app) {
+                    self.desktop.push(app)
+                }
+            } else if self.ax {
+                for win in windows::list(app.pid) {
+                    if !win.minimized
+                        && let Some(ax) = win.ax
+                        && ax.minimize(true)
+                    {
+                        self.minimized.push(ax)
+                    }
                 }
             }
+        }
+    }
+    fn restore_desktop(&mut self) {
+        self.peeking = false;
+        for win in self.minimized.drain(..) {
+            win.minimize(false);
+        }
+        for app in self.desktop.drain(..) {
+            mac::unhide(&app)
+        }
+        if let Some(previous) = mac::running().iter().find(|app| app.pid == self.previous) {
+            mac::activate(previous);
         }
     }
     pub fn card_count(&self) -> usize {
@@ -500,6 +531,10 @@ impl Bar {
             return;
         }
         if let Some(card) = cards.first() {
+            if card.window.is_none() && !app.hidden {
+                mac::launch(&app.path, false);
+                return;
+            }
             if self.active == app.pid
                 && !app.hidden
                 && !card.window.as_ref().is_some_and(|w| w.minimized)
@@ -541,6 +576,11 @@ impl Bar {
     }
     fn over(&mut self, item: Item) {
         self.hover_done = true;
+        if item == Item::Desktop && self.config.peek && !self.showing_desktop() {
+            self.desktop();
+            self.peeking = true;
+            return;
+        }
         if let Item::App(i) = item
             && let Some(a) = self.apps.get(i)
             && a.running()
@@ -615,6 +655,9 @@ impl Bar {
             } else {
                 None
             };
+            if self.peeking && hover != Some(Item::Desktop) {
+                self.restore_desktop()
+            }
             if self.hover != hover {
                 self.hover = hover;
                 self.over_since = now;
@@ -968,8 +1011,8 @@ impl Bar {
         }
     }
     pub fn quit(&mut self) {
-        if !self.desktop.is_empty() {
-            self.desktop()
+        if self.showing_desktop() {
+            self.restore_desktop()
         }
         self.dismiss();
         self.bar.hide();
@@ -983,6 +1026,16 @@ impl Bar {
             self.sound = sound::read();
             self.draw_popup()
         }
+    }
+    fn pin_drop(&mut self, path: String) {
+        let (x, y) = mac::mouse();
+        let b = self.bar.frame;
+        let index = match self.item_at(x - b.x, b.y + b.h - y) {
+            Some(Item::App(i)) => i,
+            _ => self.config.pins.len(),
+        };
+        self.config.reorder(path, index);
+        self.save()
     }
     fn pop_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
         let hit = self.hit_at(x, y);
@@ -999,7 +1052,13 @@ impl Bar {
                 }
             }
             Pointer::Up => {
-                if self.popup_down.take() == hit
+                let (mx, my) = mac::mouse();
+                let down = self.popup_down.take();
+                if self.bar.frame.contains(mx, my)
+                    && let Some(Hit::Launch(path)) = &down
+                {
+                    self.pin_drop(path.clone())
+                } else if down == hit
                     && let Some(h) = hit
                 {
                     self.action(h, mods & (1 << 17) != 0)
@@ -1136,6 +1195,7 @@ impl Bar {
     }
     pub fn handle(&mut self, event: Event) {
         match event {
+            Event::DropApp(path) => self.pin_drop(path),
             Event::Workspace => {
                 self.workspace_dirty = true;
                 self.tick()

@@ -29,6 +29,7 @@ enum Event {
     Text,
     Tick,
     Workspace,
+    DropApp(String),
     Outside,
 }
 thread_local! {

@@ -46,6 +46,7 @@ pub struct Config {
     pub light: bool,
     pub labels: bool,
     pub previews: bool,
+    pub peek: bool,
     pub delay_ms: u64,
     pub win_key: WinKey,
     pub win_combos: bool,
@@ -83,6 +84,7 @@ impl Default for Config {
             light: false,
             labels: false,
             previews: true,
+            peek: false,
             delay_ms: 380,
             win_key: WinKey::Both,
             win_combos: false,
@@ -181,10 +183,26 @@ pub fn search(catalog: &[App], raw: &str) -> Vec<App> {
             .unwrap_or_default()
             .to_string_lossy()
             .to_lowercase();
-        let score = [&name, &english]
+        let aliases = match english.as_str() {
+            "calculator" => "計算機 電卓 でんたく",
+            "calendar" => "カレンダー かれんだー",
+            "notes" => "メモ めも",
+            "mail" => "メール めーる",
+            "music" => "ミュージック 音楽",
+            "photos" => "写真 フォト",
+            "maps" => "地図 マップ",
+            "safari" => "サファリ ブラウザ",
+            "terminal" => "ターミナル 端末",
+            "system settings" => "システム設定 環境設定",
+            "textedit" => "テキストエディット メモ帳",
+            "preview" => "プレビュー",
+            "clock" => "時計 タイマー",
+            _ => "",
+        };
+        let score = [name.as_str(), english.as_str(), aliases]
             .into_iter()
             .map(|n| {
-                if n == &query {
+                if n == query {
                     0
                 } else if n.starts_with(&query) {
                     1
