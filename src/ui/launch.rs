@@ -657,8 +657,13 @@ impl Bar {
                     t.hint,
                     12.,
                 );
-                if self.selected == i {
-                    s.glyph("right", b.at(b.w - 26., 19., 14., 14.), t.fg);
+                let details = b.at(b.w - 40., 0., 40., b.h);
+                let focus = self.hit(Hit::Inspect(i), details);
+                if focus {
+                    s.fill(details, hover);
+                }
+                if self.selected == i || over || focus {
+                    s.glyph("right", details.center(14., 14.), t.fg);
                 }
             }
             let b = r(split + 10., 68., w - split - 25., bottom - 84.);

@@ -25,7 +25,7 @@ enum Event {
     Key(keys::Key),
     Mouse(bool, f64, f64, Pointer, usize),
     Input(u16),
-    Menu(usize),
+    Submenu(f64, f64, Pointer),
     Text,
     Tick,
     Workspace,
@@ -41,7 +41,7 @@ fn queue(e: Event) {
 }
 fn dispatch(e: Event) {
     queue(e);
-    // NSMenu and alerts may run a nested event loop. Finish the current
+    // Alerts may run a nested event loop. Finish the current
     // operation before interpreting a selection or a focus change.
     STATE.with(|state| {
         let Ok(mut state) = state.try_borrow_mut() else {

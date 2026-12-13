@@ -66,6 +66,7 @@ pub enum Hit {
     Rail,
     Tile(usize, String),
     Category(Category),
+    Inspect(usize),
     Place(&'static str),
     Pin(String, bool),
 }
@@ -121,8 +122,7 @@ pub struct Bar {
     pub month: i32,
     pub launcher: Launcher,
     pub menu_commands: Vec<Command>,
-    pub jump: Vec<crate::panel::OptionRow>,
-    pub jump_app: Option<App>,
+    pub menu: crate::menu::Menu,
     pub have_keys: bool,
     pub ax: bool,
     pub capture: bool,
@@ -211,8 +211,7 @@ impl Bar {
             month: 0,
             launcher: Launcher::default(),
             menu_commands: vec![],
-            jump: vec![],
-            jump_app: None,
+            menu: Default::default(),
             have_keys: false,
             ax: !demo && windows::trusted(),
             capture: !demo && windows::screen_access(),
@@ -315,6 +314,10 @@ impl Bar {
             if matches!(self.fly, Fly::Start | Fly::Search) {
                 self.end_editor();
             }
+            if self.fly == Fly::Jump {
+                self.menu.reset();
+                self.menu_commands.clear();
+            }
             self.pop.hide();
             if self.icons.len() > 48 {
                 self.icons.retain(|p, _| {
@@ -354,6 +357,9 @@ impl Bar {
                 .min(self.screen.x + self.screen.w - panel.w)
                 .max(self.screen.x);
         }
+        if self.fly == Fly::Jump {
+            panel = self.menu.place(panel, self.screen);
+        }
         self.pop.set(panel);
     }
     pub fn open(&mut self, fly: Fly, item: Item, focus: bool) {
@@ -384,14 +390,7 @@ impl Bar {
                     if self.cards.len() > n { 210. } else { 178. },
                 )
             }
-            Fly::Jump => (
-                298.,
-                12. + self
-                    .jump
-                    .iter()
-                    .map(|r| if r.name.is_empty() { 9. } else { 38. })
-                    .sum::<f64>(),
-            ),
+            Fly::Jump => self.menu.size(self.screen.h),
             Fly::Calendar => (354., 432.),
             Fly::Actions => {
                 if !self.demo {
@@ -712,6 +711,11 @@ impl Bar {
         .to_string();
         self.open(Fly::Tip, item, false)
     }
+    fn menu_focused(&self) -> bool {
+        self.pop.key()
+            || self.menu.has_focus()
+            || (matches!(self.fly, Fly::Start | Fly::Search) && self.bar.key())
+    }
     fn tick(&mut self) {
         let now = Instant::now();
         let (x, y) = mac::mouse();
@@ -784,6 +788,9 @@ impl Bar {
             }
         }
         self.hover_rail(x, y);
+        if self.fly == Fly::Jump {
+            self.track_menu(x, y);
+        }
         if self.fly == Fly::None
             && !self.hover_done
             && self.down.is_none()
@@ -824,8 +831,7 @@ impl Bar {
                 self.dismiss()
             }
         } else if self.fly != Fly::None
-            && !self.pop.key()
-            && !(matches!(self.fly, Fly::Start | Fly::Search) && self.bar.key())
+            && !self.menu_focused()
             && self.opened.elapsed().as_millis() > 300
         {
             self.dismiss()
@@ -943,18 +949,6 @@ impl Bar {
             self.step_launcher(reverse);
             return;
         }
-        if self.fly == Fly::Jump {
-            let n = self.jump.len();
-            for _ in 0..n {
-                self.selected = (self.selected + if reverse { n - 1 } else { 1 }) % n;
-                if !self.jump[self.selected].name.is_empty() {
-                    break;
-                }
-            }
-            self.hot = Some(Hit::Menu(self.selected));
-            self.draw_popup();
-            return;
-        }
         let n = if matches!(self.fly, Fly::Preview | Fly::View) {
             self.cards.len()
         } else {
@@ -976,6 +970,10 @@ impl Bar {
         self.draw_popup();
     }
     fn keyboard(&mut self, code: u16) {
+        if self.fly == Fly::Jump {
+            self.menu_key(code);
+            return;
+        }
         match code {
             53 if self.fly == Fly::Search && self.launcher.from_start => {
                 self.dismiss();
@@ -999,9 +997,7 @@ impl Bar {
             124 | 125 | 48 => self.step(false),
             36 | 76 if matches!(self.fly, Fly::Start | Fly::Search) => self.choose_result(),
             36 | 76 => {
-                if self.fly == Fly::Jump {
-                    self.action(Hit::Menu(self.selected), false)
-                } else if matches!(self.fly, Fly::Preview | Fly::View) {
+                if matches!(self.fly, Fly::Preview | Fly::View) {
                     self.action(Hit::Card(self.selected), false)
                 } else if let Some(a) = self.results.get(self.selected) {
                     self.action(Hit::Launch(a.path.clone()), false)
@@ -1104,18 +1100,7 @@ impl Bar {
                 self.sound = sound::read();
                 self.draw_popup()
             }
-            Hit::Menu(index) => {
-                self.dismiss();
-                if let Some(row) = self.jump.get(index) {
-                    if !row.sub.is_empty() {
-                        self.bar.menu(&row.sub, mac::mouse())
-                    } else if let Some(cmd) = self.menu_commands.get(row.tag).cloned() {
-                        self.command(cmd)
-                    }
-                }
-                self.jump.clear();
-                self.jump_app = None;
-            }
+            Hit::Menu(index) => self.menu_click(index),
             Hit::Input => {
                 self.dismiss();
                 if self.config.win_key == WinKey::Off {
@@ -1176,6 +1161,10 @@ impl Bar {
             Hit::Pin(path, tile) => self.command(Command::Pin(path, tile)),
             Hit::Letter(c) => self.letter(c),
             Hit::Category(c) => self.choose_category(c),
+            Hit::Inspect(index) => {
+                self.selected = index;
+                self.draw_popup()
+            }
         }
     }
     pub fn quit(&mut self) {
@@ -1284,6 +1273,7 @@ impl Bar {
                 let step = if d > 0. { -1 } else { 1 };
                 match self.fly {
                     Fly::Calendar => self.action(Hit::Month(step), false),
+                    Fly::Jump => self.menu_key(if step > 0 { 125 } else { 126 }),
                     Fly::Start if x >= tenbar::launcher::GRID => {
                         self.action(Hit::Tiles(step), false)
                     }
@@ -1368,7 +1358,11 @@ impl Bar {
             Pointer::Right => match item {
                 Some(Item::App(i)) => {
                     if let Some(a) = self.apps.get(i).cloned() {
-                        self.app_menu(a, None)
+                        if mods & (1 << 17) != 0 {
+                            self.window_menu(a)
+                        } else {
+                            self.app_menu(a, None)
+                        }
                     }
                 }
                 Some(Item::Start) => self.start_menu(),
@@ -1398,11 +1392,7 @@ impl Bar {
             Event::Key(k) => self.key(k),
             Event::Input(c) => self.keyboard(c),
             Event::Outside => self.dismiss(),
-            Event::Menu(n) => {
-                if let Some(cmd) = self.menu_commands.get(n).cloned() {
-                    self.command(cmd)
-                }
-            }
+            Event::Submenu(x, y, kind) => self.child_mouse(x, y, kind),
             Event::Text => {
                 if matches!(self.fly, Fly::Start | Fly::Search) {
                     let text = if self.search_box().is_some() {
@@ -1415,7 +1405,10 @@ impl Bar {
             }
             Event::Mouse(pop, x, y, k, m) => {
                 if pop {
-                    self.pop_mouse(x, y, k, m)
+                    self.pop_mouse(x, y, k, m);
+                    if matches!(k, Pointer::Up) && matches!(self.fly, Fly::Start | Fly::Search) {
+                        self.show_editor(false)
+                    }
                 } else {
                     self.bar_mouse(x, y, k, m)
                 }
@@ -1484,6 +1477,10 @@ pub fn snapshots() {
     bar.pop.snapshot("target/shots/preview.png");
     bar.app_menu(bar.apps[0].clone(), None);
     bar.pop.snapshot("target/shots/jump.png");
+    bar.start_menu();
+    bar.pop.snapshot("target/shots/winx.png");
+    bar.settings_menu();
+    bar.pop.snapshot("target/shots/settings.png");
     bar.dismiss();
     bar.config.edge = Edge::Left;
     bar.config.light = true;

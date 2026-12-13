@@ -1,9 +1,11 @@
+mod flyout;
 use crate::{
     keys, mac,
-    panel::OptionRow as Row,
     ui::{Bar, Fly, Hit, OptionKey},
     windows::{self, Window},
 };
+pub use flyout::Menu;
+use flyout::Row;
 use tenbar::{
     layout::Item,
     model::{App, Edge, Search, WinKey, toggle},
@@ -32,6 +34,9 @@ pub enum Command {
     Terminate(App, bool),
     Minimize(App),
     Window(windows::Ax, u8),
+    Focus(App, windows::Ax),
+    CloseWindows(Vec<windows::Ax>),
+    Find,
     HideOthers,
     Quick,
     Calendar,
@@ -50,120 +55,207 @@ impl Bar {
         self.dismiss();
         self.menu_commands = vec![Command::None];
     }
-    fn show_menu(&self, rows: &[Row]) {
-        let (x, y) = mac::mouse();
-        let b = self.bar.frame;
-        let point = if b.contains(x, y) {
-            (x, y)
-        } else if self.config.edge.vertical() {
-            (b.x + b.w / 2., b.y + b.h - 30.)
-        } else {
-            (b.x + 28., b.y + b.h / 2.)
-        };
-        self.bar.menu(rows, point)
+    fn show_menu(&mut self, rows: Vec<Row>, anchor: Item, at: Option<(f64, f64)>) {
+        self.menu.rows = rows;
+        self.menu.point = at;
+        self.open(Fly::Jump, anchor, true);
     }
     pub fn app_menu(&mut self, a: App, win: Option<Window>) {
+        self.show_app_menu(a, win, false)
+    }
+    pub fn window_menu(&mut self, a: App) {
+        self.show_app_menu(a, None, true)
+    }
+    fn show_app_menu(&mut self, a: App, win: Option<Window>, windows_only: bool) {
+        let point = if matches!(
+            self.fly,
+            Fly::Start | Fly::Search | Fly::View | Fly::Preview | Fly::Overflow
+        ) && !self.demo
+            && self.pop.frame.contains(mac::mouse().0, mac::mouse().1)
+        {
+            Some(mac::mouse())
+        } else {
+            None
+        };
         self.prepare();
         let anchor = self
             .apps
             .iter()
-            .position(|item| item.path == a.path)
+            .position(|p| p.path == a.path)
             .map(Item::App)
             .unwrap_or(Item::Start);
-        self.jump_app = Some(a.clone());
+        self.menu.app_icon = Some(self.icon(&a.path));
         let path = &a.path;
         let pinned = self.config.pins.contains(path);
         let tile = self.config.tiles.contains(path);
-        let mut rows = vec![
-            self.action_row(format!("{} を開く", a.name), Hit::Launch(path.clone())),
-            self.row(
-                "新しいインスタンスを開く",
-                Command::New(path.clone()),
-                false,
-            ),
-            Row::sep(),
-            self.row(
-                if pinned {
-                    "タスク バーからピン留めを外す"
+        let mut rows = vec![];
+        let wins = if let Some(win) = win {
+            vec![win]
+        } else if a.running() && !self.demo {
+            windows::list(a.pid)
+        } else {
+            vec![]
+        };
+        let windows: Vec<_> = wins.iter().filter_map(|w| w.ax.clone()).collect();
+        if !windows_only && windows.len() > 1 {
+            rows.push(Row::new("ウィンドウ", 0, false));
+            for (i, w) in wins
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| w.ax.is_some())
+                .take(5)
+            {
+                let label = if w.title.is_empty() {
+                    format!("{}  –  {}", a.name, i + 1)
                 } else {
-                    "タスク バーにピン留めする"
-                },
-                Command::Pin(path.clone(), false),
-                false,
-            ),
-            self.row(
-                if tile {
-                    "スタートからピン留めを外す"
-                } else {
-                    "スタートにピン留めする"
-                },
-                Command::Pin(path.clone(), true),
-                false,
-            ),
-        ];
-        if a.running() {
+                    w.title.clone()
+                };
+                rows.push(
+                    self.row(
+                        label,
+                        Command::Focus(a.clone(), w.ax.clone().unwrap()),
+                        false,
+                    )
+                    .icon("app"),
+                );
+            }
             rows.push(Row::sep());
-            let wins = if self.demo {
-                vec![]
-            } else if let Some(w) = win {
-                vec![w]
-            } else {
-                windows::list(a.pid)
-            };
-            let mut groups = Vec::new();
-            for (idx, w) in wins.into_iter().enumerate() {
-                if let Some(ax) = w.ax {
-                    let title = if w.title.is_empty() {
-                        format!("ウィンドウ {}", idx + 1)
+        }
+        if !windows_only {
+            rows.push(Row::new("タスク", 0, false));
+            rows.push(
+                self.row(
+                    "新しいインスタンスを開く",
+                    Command::New(path.clone()),
+                    false,
+                )
+                .icon("view"),
+            );
+            rows.push(
+                self.row(
+                    if tile {
+                        "スタートからピン留めを外す"
                     } else {
-                        w.title.chars().take(46).collect()
+                        "スタートにピン留めする"
+                    },
+                    Command::Pin(path.clone(), true),
+                    false,
+                )
+                .icon("pin"),
+            );
+        }
+        if windows_only && windows.len() > 1 {
+            let mut targets = vec![];
+            for (i, w) in wins.iter().enumerate() {
+                if let Some(ax) = w.ax.clone() {
+                    let title = if w.title.is_empty() {
+                        format!("ウィンドウ {}", i + 1)
+                    } else {
+                        w.title.clone()
                     };
-                    let sub = vec![
-                        self.row("手前に表示", Command::Window(ax.clone(), 0), false),
-                        self.row(
-                            if w.minimized {
-                                "元に戻す"
-                            } else {
-                                "最小化"
-                            },
-                            Command::Window(ax.clone(), if w.minimized { 0 } else { 1 }),
-                            false,
-                        ),
-                        self.row("拡大／縮小", Command::Window(ax.clone(), 2), false),
-                        Row::sep(),
-                        self.row("ウィンドウを閉じる", Command::Window(ax, 3), false),
-                    ];
-                    groups.push(Row::group(&title, sub));
+                    targets.push(
+                        self.row(title, Command::Focus(a.clone(), ax), false)
+                            .icon("app"),
+                    );
                 }
             }
-            if groups.len() == 1 {
-                let sub = groups.pop().unwrap().sub;
-                rows.extend(sub.into_iter().skip(1).filter(|row| !row.name.is_empty()));
-            } else if !groups.is_empty() {
-                rows.push(Row::group("ウィンドウを選択", groups));
+            rows.push(Row::group("ウィンドウを選択", targets));
+        }
+        if let Some(ax) = windows.first() {
+            let minimized = wins.first().is_some_and(|w| w.minimized);
+            if windows_only || windows.len() == 1 {
+                rows.push(
+                    self.row(
+                        if minimized {
+                            "元に戻す"
+                        } else {
+                            "最小化"
+                        },
+                        Command::Window(ax.clone(), if minimized { 0 } else { 1 }),
+                        false,
+                    )
+                    .icon(if minimized { "view" } else { "minimize" }),
+                );
+                rows.push(
+                    self.row("拡大／縮小", Command::Window(ax.clone(), 2), false)
+                        .icon("maximize"),
+                );
             }
-            rows.push(self.row(
-                if a.hidden {
-                    "再表示"
-                } else {
-                    "アプリを隠す"
-                },
-                Command::Minimize(a.clone()),
-                false,
-            ));
+        } else if windows_only && a.running() && !self.ax {
+            rows.push(
+                self.action_row("ウィンドウ操作を許可…", Hit::Access)
+                    .icon("settings"),
+            );
+        }
+        if a.running() {
+            rows.push(
+                self.row(
+                    if a.hidden {
+                        "再表示"
+                    } else {
+                        "アプリを隠す"
+                    },
+                    Command::Minimize(a.clone()),
+                    false,
+                )
+                .icon("minimize"),
+            );
             if mac::can_quit(&a) {
-                rows.push(Row::sep());
-                rows.push(self.row("アプリを終了", Command::Terminate(a.clone(), false), false));
-                rows.push(self.row("強制終了…", Command::Terminate(a, true), false));
+                rows.push(
+                    self.row("強制終了…", Command::Terminate(a.clone(), true), false)
+                        .icon("force"),
+                );
             }
         }
-        self.jump = rows;
-        self.open(Fly::Jump, anchor, true)
+        if !rows.is_empty() {
+            rows.push(Row::sep())
+        }
+        rows.push(
+            self.action_row(&a.name, Hit::Launch(path.clone()))
+                .icon("app"),
+        );
+        if !windows_only {
+            rows.push(
+                self.row(
+                    if pinned {
+                        "タスク バーからピン留めを外す"
+                    } else {
+                        "タスク バーにピン留めする"
+                    },
+                    Command::Pin(path.clone(), false),
+                    false,
+                )
+                .icon("pin"),
+            );
+        }
+        if !windows.is_empty() {
+            rows.push(
+                self.row(
+                    if windows.len() == 1 {
+                        "ウィンドウを閉じる"
+                    } else {
+                        "すべてのウィンドウを閉じる"
+                    },
+                    Command::CloseWindows(windows),
+                    false,
+                )
+                .icon("close"),
+            )
+        }
+        if a.running() && mac::can_quit(&a) {
+            rows.push(
+                self.row("アプリを終了", Command::Terminate(a, false), false)
+                    .icon("close"),
+            );
+        }
+        self.show_menu(rows, anchor, point);
     }
     pub fn start_menu(&mut self) {
         self.prepare();
         let rows = vec![
-            self.action_row("スタート    Ctrl + Esc", Hit::Start),
+            self.action_row("スタート    Ctrl + Esc", Hit::Start)
+                .icon("start"),
+            self.row("検索", Command::Find, false).icon("search"),
             self.row("タスク ビュー", Command::View, false),
             self.row("カレンダー", Command::Calendar, false),
             self.action_row("デスクトップを表示", Hit::Desktop),
@@ -175,7 +267,7 @@ impl Bar {
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
-        self.show_menu(&rows)
+        self.show_menu(rows, Item::Start, None)
     }
     pub fn power_menu(&mut self) {
         let point = mac::mouse();
@@ -190,7 +282,7 @@ impl Bar {
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
-        self.bar.menu(&rows, point);
+        self.show_menu(rows, Item::Start, Some(point));
     }
     pub fn settings_menu(&mut self) {
         use OptionKey::*;
@@ -303,7 +395,9 @@ impl Bar {
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ]);
-        self.show_menu(&rows)
+        let p = mac::mouse();
+        let point = (!self.demo && self.bar.frame.contains(p.0, p.1)).then_some(p);
+        self.show_menu(rows, Item::Start, point)
     }
     pub fn option(&mut self, k: OptionKey) {
         use OptionKey::*;
@@ -370,6 +464,21 @@ impl Bar {
                     mac::activate(&a);
                 } else {
                     mac::hide(&a);
+                }
+                return;
+            }
+            Focus(app, ax) => {
+                mac::activate(&app);
+                ax.raise();
+                return;
+            }
+            Find => return self.switch(Fly::Search, Item::Search),
+            CloseWindows(list) => {
+                for ax in list {
+                    if !ax.close() {
+                        self.message("ウィンドウを閉じられませんでした");
+                        break;
+                    }
                 }
                 return;
             }

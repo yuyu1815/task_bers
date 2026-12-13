@@ -16,6 +16,7 @@ use tenbar::layout::{Rect, r};
 
 struct Surface {
     popup: bool,
+    child: bool,
     scene: RefCell<Scene>,
 }
 define_class!(
@@ -66,8 +67,6 @@ define_class!(
              else if cmd==sel!(insertTab:){48}else{return false.into()};
             dispatch(Event::Input(code)); true
         }
-        #[unsafe(method(onMenu:))]
-        fn on_menu(&self,sender:&AnyObject){let tag:isize=unsafe{msg_send![sender,tag]};dispatch(Event::Menu(tag as usize))}
         #[unsafe(method(mouseEntered:))]
         fn entered(&self,_event:&NSEvent){dispatch(Event::Tick)}
         #[unsafe(method(mouseExited:))]
@@ -98,6 +97,10 @@ impl Canvas {
     fn pointer(&self, e: &NSEvent, kind: Pointer) {
         unsafe {
             let p: NSPoint = msg_send![self,convertPoint:e.locationInWindow(), fromView:std::ptr::null::<AnyObject>()];
+            if self.ivars().child {
+                dispatch(Event::Submenu(p.x, p.y, kind));
+                return;
+            }
             dispatch(Event::Mouse(
                 self.ivars().popup,
                 p.x,
@@ -143,6 +146,12 @@ pub struct Panel {
 }
 impl Panel {
     pub fn new(popup: bool) -> Self {
+        Self::create(popup, false)
+    }
+    pub fn child() -> Self {
+        Self::create(true, true)
+    }
+    fn create(popup: bool, child: bool) -> Self {
         let mtm = MainThreadMarker::new().unwrap();
         let frame = r(0., 0., 120., 40.);
         unsafe {
@@ -150,13 +159,14 @@ impl Panel {
             let _: () = msg_send![&*win,setReleasedWhenClosed:false];
             let _: () = msg_send![&*win,setHidesOnDeactivate:false];
             let _: () = msg_send![&*win,setBecomesKeyOnlyIfNeeded:true];
-            let _: () = msg_send![&*win,setLevel:if popup{26isize}else{25isize}];
+            let _: () =
+                msg_send![&*win,setLevel:if child{27isize}else if popup{26isize}else{25isize}];
             let _: () = msg_send![&*win,setCollectionBehavior:(1usize|16|64|256)];
             let _: () = msg_send![&*win,setHasShadow:popup];
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
             let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,scene:RefCell::default()})),initWithFrame:rect(frame)];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default()})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
@@ -224,7 +234,8 @@ impl Panel {
                 let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
                 let _: () = msg_send![&*self.field,setHidden:false];
             }
-            if fresh || !self.key() {
+            let editor: Option<Id> = msg_send![&*self.field, currentEditor];
+            if fresh || !self.key() || editor.is_none() {
                 let _: () =
                     msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
                 let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.field];
@@ -287,12 +298,6 @@ impl Panel {
             timer
         }
     }
-    pub fn menu(&self, options: &[OptionRow], p: (f64, f64)) {
-        unsafe {
-            let menu = build_menu(options, &self.view);
-            let _: bool = msg_send![&*menu,popUpMenuPositioningItem:std::ptr::null::<AnyObject>(),atLocation:NSPoint::new(p.0,p.1),inView:std::ptr::null::<AnyObject>()];
-        }
-    }
     pub fn test_level(&self) {
         unsafe {
             let _: () = msg_send![&*self.win,setLevel:0isize];
@@ -312,58 +317,5 @@ impl Panel {
             let ok: bool = msg_send![&*data,writeToFile:&*ns(file),atomically:true];
             assert!(ok);
         }
-    }
-}
-pub struct OptionRow {
-    pub name: String,
-    pub tag: usize,
-    pub checked: bool,
-    pub sub: Vec<OptionRow>,
-}
-impl OptionRow {
-    pub fn new(name: impl Into<String>, tag: usize, checked: bool) -> Self {
-        Self {
-            name: name.into(),
-            tag,
-            checked,
-            sub: vec![],
-        }
-    }
-    pub fn sep() -> Self {
-        Self::new("", 0, false)
-    }
-    pub fn group(name: &str, sub: Vec<Self>) -> Self {
-        Self {
-            name: name.into(),
-            sub,
-            tag: 0,
-            checked: false,
-        }
-    }
-}
-fn build_menu(options: &[OptionRow], target: &Canvas) -> Id {
-    unsafe {
-        let menu: Id = msg_send![class!(NSMenu), new];
-        let _: () = msg_send![&*menu,setAutoenablesItems:false];
-        for item in options {
-            let el: Id = if item.name.is_empty() {
-                msg_send![class!(NSMenuItem), separatorItem]
-            } else {
-                let raw: Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-                let el: Id = msg_send![raw,initWithTitle:&*ns(&item.name),action:sel!(onMenu:),keyEquivalent:&*ns("")];
-                let _: () = msg_send![&*el,setTag:item.tag as isize];
-                let _: () = msg_send![&*el,setTarget:target];
-                let _: () = msg_send![&*el,setEnabled:item.tag!=0 || !item.sub.is_empty()];
-                if item.checked {
-                    let _: () = msg_send![&*el,setState:1isize];
-                }
-                if !item.sub.is_empty() {
-                    let _: () = msg_send![&*el,setSubmenu:&*build_menu(&item.sub,target)];
-                }
-                el
-            };
-            let _: () = msg_send![&*menu,addItem:&*el];
-        }
-        menu
     }
 }
