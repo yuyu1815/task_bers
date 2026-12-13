@@ -5,7 +5,6 @@ use std::{
     cell::RefCell,
     ffi::c_void,
     ptr::{null, null_mut},
-    time::Duration,
 };
 use tenbar::model::{Shortcut, SingleWin, WinKey};
 
@@ -82,7 +81,6 @@ unsafe extern "C" {
     fn CGEventTapEnable(tap: Ptr, enabled: bool);
     fn CGEventTapIsEnabled(tap: Ptr) -> bool;
     fn CGEventGetIntegerValueField(event: Ptr, field: u32) -> i64;
-    fn CGEventGetTimestamp(event: Ptr) -> u64;
     fn CGEventGetFlags(event: Ptr) -> u64;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -114,19 +112,16 @@ fn post(key: Key) {
 extern "C" fn tap_event(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
     HOOK.with_borrow_mut(|hook| unsafe {
         if kind >= 0xffff_fffe {
-            hook.win.cancel();
+            hook.win = SingleWin::default();
             CGEventTapEnable(hook.tap, hook.side != WinKey::Off);
         } else if kind == 12 {
             let code = CGEventGetIntegerValueField(event, 9) as u16;
             let flags = CGEventGetFlags(event);
             let other = flags & ((1 << 17) | (1 << 18) | (1 << 19) | (1 << 23)) != 0;
-            if hook.win.flags(
-                hook.side,
-                code,
-                flags & (1 << 20) != 0,
-                other,
-                Duration::from_nanos(CGEventGetTimestamp(event)),
-            ) {
+            if hook
+                .win
+                .flags(hook.side, code, flags & (1 << 20) != 0, other)
+            {
                 post(Key::Start);
             }
         } else {
@@ -193,7 +188,7 @@ pub fn refresh(side: WinKey) -> bool {
 pub fn listen(side: WinKey) -> bool {
     HOOK.with_borrow_mut(|hook| unsafe {
         hook.side = side;
-        hook.win.cancel();
+        hook.win = SingleWin::default();
         let allowed =
             side != WinKey::Off && (crate::windows::trusted() || CGPreflightListenEventAccess());
         if !hook.tap.is_null() {
@@ -203,8 +198,8 @@ pub fn listen(side: WinKey) -> bool {
         if !allowed {
             return false;
         }
-        // Buttons, wheel, key-down and flagsChanged. No character decoding.
-        let mask = [1, 3, 10, 12, 22, 25]
+        // Buttons, drag, wheel, key-down and flagsChanged. No character decoding.
+        let mask = [1, 3, 6, 7, 10, 12, 22, 25, 27]
             .into_iter()
             .fold(0u64, |m, i| m | (1 << i));
         let port = CGEventTapCreate(1, 0, 1, mask, tap_event, null_mut());

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, io, path::Path, time::Duration};
+use std::{collections::HashSet, fs, io, path::Path};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Copy)]
 pub enum Edge {
@@ -289,37 +289,33 @@ pub fn search(catalog: &[App], raw: &str) -> Vec<App> {
 /// outside these two modifiers are never stored.
 #[derive(Default)]
 pub struct SingleWin {
-    candidate: Option<(u16, Duration)>,
+    candidate: Option<u16>,
+    held: bool,
 }
 impl SingleWin {
     pub fn cancel(&mut self) {
         self.candidate = None
     }
-    pub fn flags(
-        &mut self,
-        side: WinKey,
-        code: u16,
-        command_down: bool,
-        other: bool,
-        time: Duration,
-    ) -> bool {
+    pub fn flags(&mut self, side: WinKey, code: u16, command_down: bool, other: bool) -> bool {
         let valid = matches!(
             (side, code),
             (WinKey::Both, 54 | 55) | (WinKey::Left, 55) | (WinKey::Right, 54)
         );
+        // CGEventFlags aggregates both Command keys. Only an up -> down
+        // transition starts a gesture. A second modifier, a chord or a drag
+        // invalidates it until both keys have been released.
+        let was_down = std::mem::replace(&mut self.held, command_down);
         let old = self.candidate.take();
         if !valid || other {
             return false;
         }
         if command_down {
-            if old.is_none() {
-                self.candidate = Some((code, time));
+            if !was_down {
+                self.candidate = Some(code);
             }
             false
         } else {
-            old.is_some_and(|(key, at)| {
-                key == code && time.saturating_sub(at) < Duration::from_millis(900)
-            })
+            old == Some(code)
         }
     }
 }
@@ -330,22 +326,33 @@ mod tests {
     #[test]
     fn tap_or_chord() {
         let mut w = SingleWin::default();
-        let mut f = |code, down, other, ms| {
-            w.flags(WinKey::Both, code, down, other, Duration::from_millis(ms))
-        };
-        assert!(!f(55, true, false, 10));
-        assert!(f(55, false, false, 50));
-        assert!(!f(55, false, false, 55));
-        assert!(!f(54, true, false, 90));
-        assert!(!f(54, false, false, 1500));
-        assert!(!f(55, true, false, 2000));
-        assert!(!f(56, true, true, 2010));
-        assert!(!f(55, false, false, 2100));
-        w.flags(WinKey::Both, 54, true, false, Duration::ZERO);
+        let mut f = |code, down, other| w.flags(WinKey::Both, code, down, other);
+        assert!(!f(55, true, false));
+        assert!(f(55, false, false));
+        assert!(!f(55, false, false));
+        assert!(!f(54, true, false));
+        assert!(f(54, false, false));
+        assert!(!f(55, true, false));
+        assert!(!f(56, true, true));
+        assert!(!f(55, false, false));
+        w.flags(WinKey::Both, 54, true, false);
         w.cancel();
-        assert!(!w.flags(WinKey::Both, 54, false, false, Duration::from_millis(50)));
-        assert!(!w.flags(WinKey::Left, 54, true, false, Duration::ZERO));
-        assert!(!w.flags(WinKey::Left, 54, false, false, Duration::ZERO));
+        assert!(!w.flags(WinKey::Both, 54, false, false));
+        assert!(!w.flags(WinKey::Left, 54, true, false));
+        assert!(!w.flags(WinKey::Left, 54, false, false));
+    }
+    #[test]
+    fn rolling_both_modifiers_cannot_trigger_start() {
+        for side in [WinKey::Left, WinKey::Right, WinKey::Both] {
+            for (a, b) in [(54, 55), (55, 54)] {
+                let mut w = SingleWin::default();
+                for (code, down) in [(a, true), (b, true), (a, true), (b, false)] {
+                    assert!(!w.flags(side, code, down, false));
+                }
+                assert!(!w.flags(WinKey::Both, a, true, false));
+                assert!(w.flags(WinKey::Both, a, false, false));
+            }
+        }
     }
     #[test]
     fn pin_order_and_save() {
@@ -384,17 +391,14 @@ mod edge_cases {
         let mut state = SingleWin::default();
         for side in [WinKey::Both, WinKey::Left, WinKey::Right, WinKey::Off] {
             for key in [54u16, 55] {
-                assert!(!state.flags(side, key, true, false, Duration::ZERO));
+                assert!(!state.flags(side, key, true, false));
                 let valid = side == WinKey::Both
                     || (side == WinKey::Left && key == 55)
                     || (side == WinKey::Right && key == 54);
-                assert_eq!(
-                    state.flags(side, key, false, false, Duration::from_millis(110)),
-                    valid
-                );
-                state.flags(side, key, true, false, Duration::ZERO);
+                assert_eq!(state.flags(side, key, false, false), valid);
+                state.flags(side, key, true, false);
                 state.cancel();
-                assert!(!state.flags(side, key, false, false, Duration::from_millis(120)));
+                assert!(!state.flags(side, key, false, false));
             }
         }
     }
