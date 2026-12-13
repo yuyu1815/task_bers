@@ -80,6 +80,7 @@ unsafe extern "C" {
         info: Ptr,
     ) -> Ptr;
     fn CGEventTapEnable(tap: Ptr, enabled: bool);
+    fn CGEventTapIsEnabled(tap: Ptr) -> bool;
     fn CGEventGetIntegerValueField(event: Ptr, field: u32) -> i64;
     fn CGEventGetTimestamp(event: Ptr) -> u64;
     fn CGEventGetFlags(event: Ptr) -> u64;
@@ -178,15 +179,28 @@ pub fn init() {
         }
     }
 }
+pub fn refresh(side: WinKey) -> bool {
+    let allowed = side != WinKey::Off
+        && (crate::windows::trusted() || unsafe { CGPreflightListenEventAccess() });
+    let active =
+        HOOK.with_borrow(|hook| !hook.tap.is_null() && unsafe { CGEventTapIsEnabled(hook.tap) });
+    if allowed == active {
+        active
+    } else {
+        listen(side)
+    }
+}
 pub fn listen(side: WinKey) -> bool {
     HOOK.with_borrow_mut(|hook| unsafe {
         hook.side = side;
         hook.win.cancel();
+        let allowed =
+            side != WinKey::Off && (crate::windows::trusted() || CGPreflightListenEventAccess());
         if !hook.tap.is_null() {
-            CGEventTapEnable(hook.tap, side != WinKey::Off);
-            return side != WinKey::Off;
+            CGEventTapEnable(hook.tap, allowed);
+            return allowed && CGEventTapIsEnabled(hook.tap);
         }
-        if side == WinKey::Off || !(crate::windows::trusted() || CGPreflightListenEventAccess()) {
+        if !allowed {
             return false;
         }
         // Buttons, wheel, key-down and flagsChanged. No character decoding.
@@ -205,7 +219,7 @@ pub fn listen(side: WinKey) -> bool {
         CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
         CFRelease(src);
         hook.tap = port;
-        true
+        CGEventTapIsEnabled(port)
     })
 }
 pub fn register(extra: &[Shortcut]) -> Vec<Key> {

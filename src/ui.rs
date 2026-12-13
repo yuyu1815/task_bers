@@ -322,10 +322,7 @@ impl Bar {
         }
     }
     pub fn item_at(&self, x: f64, y: f64) -> Option<Item> {
-        self.cells
-            .iter()
-            .find(|(_, b)| b.contains(x, y))
-            .map(|(i, _)| *i)
+        layout::button_at(&self.cells, self.bar.frame, x, y)
     }
     fn hit_at(&self, x: f64, y: f64) -> Option<Hit> {
         self.hits
@@ -442,6 +439,7 @@ impl Bar {
                     self.login = mac::login_status();
                     self.capture = windows::screen_access();
                     self.ax = windows::trusted();
+                    self.have_keys = keys::refresh(self.config.win_key);
                 }
                 (396., self.screen.h)
             }
@@ -618,6 +616,7 @@ impl Bar {
         let (tx, rx) = mpsc::channel();
         windows::capture(&wins, tx);
         self.receiver = Some(rx);
+        self.images.retain(|id, _| wins.iter().any(|w| w.id == *id));
     }
     pub fn stacked(&self, app: &App) -> bool {
         app.running()
@@ -660,7 +659,16 @@ impl Bar {
         let Some(app) = self.apps.get(index).cloned() else {
             return;
         };
+        let close_group = self.fly == Fly::Preview
+            && self.anchor == Some(Item::App(index))
+            && self.pop.key()
+            && self.cards.len() > 1
+            && !new
+            && !cycle;
         self.dismiss();
+        if close_group {
+            return;
+        }
         if !cycle {
             self.cycle.clear()
         }
@@ -745,7 +753,7 @@ impl Bar {
             && self.config.previews
         {
             let cards = self.cards_for(a);
-            if !cards.is_empty() {
+            if cards.iter().any(|c| c.window.is_some() || c.app.hidden) {
                 self.preview(i, cards, false);
                 return;
             }
@@ -838,12 +846,7 @@ impl Bar {
                 self.hover = hover;
                 self.over_since = now;
                 self.hover_done = false;
-                if self.fly == Fly::Tip
-                    || (self.fly == Fly::Preview
-                        && inside
-                        && hover.is_some()
-                        && self.anchor != hover)
-                {
+                if self.fly == Fly::Tip {
                     self.dismiss();
                     self.hover_done = false;
                 }
@@ -873,9 +876,28 @@ impl Bar {
         {
             self.over(i)
         }
+        // Keep the first preview visible while crossing a group boundary.
+        // Briefly passing over an intervening icon must not switch groups.
+        if self.fly == Fly::Preview
+            && inside
+            && self.down.is_none()
+            && self.hover != self.anchor
+            && self.over_since.elapsed() >= Duration::from_millis(90)
+            && let Some(target) = self.hover
+        {
+            self.dismiss();
+            self.hover_done = false;
+            if matches!(target, Item::App(_)) {
+                self.over(target)
+            }
+        }
         if matches!(self.fly, Fly::Preview | Fly::View) {
             let away = if self.fly == Fly::Preview {
-                !in_pop && !inside && self.left.elapsed().as_millis() > 320
+                !in_pop
+                    && ((!inside && self.left.elapsed().as_millis() > 320)
+                        || (inside
+                            && self.hover.is_none()
+                            && self.over_since.elapsed().as_millis() > 320))
             } else {
                 !self.pop.key() && self.opened.elapsed().as_millis() > 300
             };
@@ -993,9 +1015,7 @@ impl Bar {
             }
             self.ax = windows::trusted();
             self.capture = windows::screen_access();
-            if !self.have_keys && self.config.win_key != WinKey::Off {
-                self.have_keys = keys::listen(self.config.win_key)
-            }
+            self.have_keys = keys::refresh(self.config.win_key);
             if self.fly == Fly::Actions {
                 self.login = mac::login_status();
                 self.draw_popup()

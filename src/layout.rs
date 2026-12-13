@@ -367,3 +367,30 @@ fn focus_follows_screen_order_and_wraps() {
         );
     }
 }
+
+/// NSView's flipped bottom and right edges may be reported at the exact
+/// extent of the frame. Keep the two screen corners clickable.
+pub fn button_at(cells: &[(Item, Rect)], frame: Rect, x: f64, y: f64) -> Option<Item> {
+    let x = if x == frame.w { x - 0.01 } else { x };
+    let y = if y == frame.h { y - 0.01 } else { y };
+    cells
+        .iter()
+        .find(|(_, b)| b.contains(x, y))
+        .map(|(i, _)| *i)
+}
+#[test]
+fn screen_corners_are_targets_but_dragging_beyond_cancels() {
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        let c = Config {
+            edge,
+            ..Default::default()
+        };
+        let bar = frame(&c, r(-1920., 0., 1920., 1080.), false);
+        let cells = items(&c, bar, 10);
+        let x = if edge == Edge::Right { bar.w } else { 0. };
+        let y = if edge == Edge::Bottom { bar.h } else { 0. };
+        assert_eq!(button_at(&cells, bar, x, y), Some(Item::Start));
+        assert_eq!(button_at(&cells, bar, bar.w, bar.h), Some(Item::Desktop));
+        assert_eq!(button_at(&cells, bar, bar.w + 1., bar.h), None);
+    }
+}
