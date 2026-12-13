@@ -4,7 +4,7 @@ use crate::mac::{Id, array, get, ns, string};
 use block2::RcBlock;
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSSize, NSString};
-use std::{ffi::c_void, ptr::null, sync::mpsc::Sender};
+use std::{collections::HashMap, ffi::c_void, ptr::null, sync::mpsc::Sender};
 
 type Ptr = *const c_void;
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn AXUIElementCopyAttributeValue(obj: Ptr, key: &NSString, out: *mut Ptr) -> i32;
     fn AXUIElementSetAttributeValue(obj: Ptr, key: &NSString, value: Ptr) -> i32;
     fn AXUIElementPerformAction(obj: Ptr, key: &NSString) -> i32;
+    fn CFHash(a: Ptr) -> usize;
     fn CFArrayGetCount(a: Ptr) -> isize;
     fn CFArrayGetValueAtIndex(a: Ptr, index: isize) -> Ptr;
     fn CFRetain(obj: Ptr) -> Ptr;
@@ -110,42 +111,61 @@ pub struct Window {
     pub minimized: bool,
     pub size: (f64, f64),
 }
+impl Window {
+    pub fn token(&self) -> u64 {
+        if let Some(ax) = &self.ax {
+            unsafe { CFHash(ax.0) as u64 }
+        } else {
+            u64::from(self.id)
+        }
+    }
+}
 fn number(dict: &AnyObject, key: &str) -> f64 {
     get(dict, key).map_or(0., |n| unsafe { msg_send![&*n, doubleValue] })
 }
-fn visible(pid: i32) -> Vec<Window> {
+fn visible(pids: &[i32]) -> HashMap<i32, Vec<Window>> {
     unsafe {
+        let mut result = HashMap::new();
         let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) else {
-            return vec![];
+            return result;
         };
-        array(&wins)
-            .iter()
-            .filter_map(|w| {
-                if number(w, "kCGWindowOwnerPID") as i32 != pid || number(w, "kCGWindowLayer") != 0.
-                {
-                    return None;
-                }
-                let b = get(w, "kCGWindowBounds")?;
-                let size = (number(&b, "Width"), number(&b, "Height"));
-                if size.0 < 60. || size.1 < 40. || number(w, "kCGWindowAlpha") <= 0. {
-                    return None;
-                }
-                Some(Window {
-                    ax: None,
-                    title: get(w, "kCGWindowName").map_or_else(String::new, |s| string(&s)),
-                    id: number(w, "kCGWindowNumber") as u32,
-                    minimized: false,
-                    size,
-                })
-            })
-            .collect()
+        for w in array(&wins) {
+            let pid = number(&w, "kCGWindowOwnerPID") as i32;
+            if !pids.contains(&pid) {
+                continue;
+            }
+            let Some(bounds) = window_rect(&w) else {
+                continue;
+            };
+            result.entry(pid).or_insert_with(Vec::new).push(Window {
+                ax: None,
+                title: get(&w, "kCGWindowName").map_or_else(String::new, |s| string(&s)),
+                id: number(&w, "kCGWindowNumber") as u32,
+                minimized: false,
+                size: (bounds.w, bounds.h),
+            });
+        }
+        result
     }
 }
+
 pub fn list(pid: i32) -> Vec<Window> {
     if pid <= 0 {
         return vec![];
     }
-    let mut onscreen = visible(pid);
+    with_accessibility(pid, visible(&[pid]).remove(&pid).unwrap_or_default())
+}
+pub fn for_apps(pids: &[i32]) -> HashMap<i32, Vec<Window>> {
+    let mut result = visible(pids);
+    if trusted() {
+        for &pid in pids {
+            let list = with_accessibility(pid, result.remove(&pid).unwrap_or_default());
+            result.insert(pid, list);
+        }
+    }
+    result
+}
+fn with_accessibility(pid: i32, mut onscreen: Vec<Window>) -> Vec<Window> {
     if !trusted() {
         return onscreen;
     }
@@ -282,10 +302,25 @@ unsafe extern "C" {
     fn CGDisplayBounds(id: u32) -> objc2_foundation::NSRect;
     fn CGDisplayIsActive(id: u32) -> u32;
 }
-pub fn fullscreen(pid: i32, display: u32) -> bool {
-    if pid <= 0 {
-        return false;
+fn window_rect(w: &AnyObject) -> Option<tenbar::layout::Rect> {
+    if number(w, "kCGWindowLayer") != 0. || number(w, "kCGWindowAlpha") <= 0. {
+        return None;
     }
+    let b = get(w, "kCGWindowBounds")?;
+    let a = tenbar::layout::r(
+        number(&b, "X"),
+        number(&b, "Y"),
+        number(&b, "Width"),
+        number(&b, "Height"),
+    );
+    (a.w >= 60. && a.h >= 40.).then_some(a)
+}
+
+/// The idle scan needs only counts and geometry. Never request titles,
+/// accessibility objects or images to draw the indicators on the bar.
+pub fn overview(pid: i32, display: u32) -> (bool, HashMap<i32, usize>) {
+    let mut counts = HashMap::new();
+    let mut full = false;
     unsafe {
         let id = if display == 0 || CGDisplayIsActive(display) == 0 {
             CGMainDisplayID()
@@ -293,26 +328,14 @@ pub fn fullscreen(pid: i32, display: u32) -> bool {
             display
         };
         let screen = crate::mac::bounds(CGDisplayBounds(id));
-        let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) else {
-            return false;
-        };
-        array(&wins).iter().any(|w| {
-            if number(w, "kCGWindowOwnerPID") as i32 != pid
-                || number(w, "kCGWindowLayer") != 0.
-                || number(w, "kCGWindowAlpha") <= 0.
-            {
-                return false;
+        if let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) {
+            for w in array(&wins) {
+                let Some(a) = window_rect(&w) else { continue };
+                let owner = number(&w, "kCGWindowOwnerPID") as i32;
+                *counts.entry(owner).or_default() += 1;
+                full |= owner == pid && pid > 0 && tenbar::layout::covers_display(a, screen);
             }
-            let Some(b) = get(w, "kCGWindowBounds") else {
-                return false;
-            };
-            let a = tenbar::layout::r(
-                number(&b, "X"),
-                number(&b, "Y"),
-                number(&b, "Width"),
-                number(&b, "Height"),
-            );
-            tenbar::layout::covers_display(a, screen)
-        })
+        }
     }
+    (full, counts)
 }

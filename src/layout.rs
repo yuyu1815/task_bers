@@ -274,3 +274,21 @@ fn fullscreen_only_for_the_covered_display() {
     assert!(!covers_display(r(-2560., 0., 2560., 1440.), main));
     assert!(!covers_display(main, Rect::default()));
 }
+
+/// The overview is bounded by the current display, even on a portrait screen.
+pub fn view_grid(w: f64, h: f64, n: usize) -> (usize, usize) {
+    let columns = (((w - 60.) / 260.).floor() as usize)
+        .clamp(1, 5)
+        .min(n.max(1));
+    let rows = (((h - 130.) / 190.).floor() as usize)
+        .clamp(1, 3)
+        .min(n.max(1).div_ceil(columns));
+    (columns, rows)
+}
+#[test]
+fn overview_scales_and_pages() {
+    assert_eq!(view_grid(1200., 760., 2), (2, 1));
+    assert_eq!(view_grid(1440., 810., 6), (5, 2));
+    assert_eq!(view_grid(1440., 810., 55), (5, 3));
+    assert_eq!(view_grid(350., 640., 0), (1, 1));
+}

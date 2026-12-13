@@ -100,12 +100,30 @@ impl Bar {
                 Overflow => s.center(b, "»", t.fg, 20.),
                 App(i) => {
                     let a = self.apps[i].clone();
-                    let active = a.running() && self.active == a.pid && !a.hidden;
+                    let active = a.running()
+                        && self
+                            .running
+                            .iter()
+                            .any(|p| p.path == a.path && self.active == p.pid && !p.hidden);
+                    let stacked = self.stacked(&a);
                     if active {
                         s.fill(b, if over { t.active } else { t.hover })
                     }
+                    if stacked {
+                        // A second pane is visible behind the leading task button.
+                        let gap = if hovered { 6. } else { 4. };
+                        let edge = b.at(b.w - gap - 1., 0., 1., b.h);
+                        s.fill(edge, t.bg);
+                        s.fill(
+                            b.at(b.w - gap, 2., gap - 1., b.h - 2.),
+                            if hovered { t.active } else { t.line },
+                        );
+                    }
                     let sz = if small { 22. } else { 30. };
                     let mut icon = b.center(sz, sz);
+                    if stacked {
+                        icon.x -= 2.;
+                    }
                     if self.config.labels && !v {
                         icon.x = b.x + 7.;
                         s.text(b.at(sz + 13., 0., b.w - sz - 17., b.h), &a.name, t.fg, 12.);
@@ -123,6 +141,11 @@ impl Bar {
                             Edge::Bottom => b.at(pad, b.h - 3., b.w - 2. * pad, 3.),
                         };
                         s.fill(line, t.accent);
+                        if stacked && !v {
+                            let gap = if hovered { 6. } else { 4. };
+                            s.fill(b.at(b.w - gap - 1., line.y - b.y, 1., 3.), t.bg);
+                            s.fill(b.at(b.w - gap, line.y - b.y, gap - 1., 3.), t.accent);
+                        }
                     }
                     if self.drag.as_ref().is_some_and(|(_, to)| *to == i) {
                         s.fill(
@@ -294,13 +317,14 @@ impl Bar {
                     s.center(b.at(0., 34., 80., 32.), name, t.fg, 11.);
                 }
             }
-            Fly::Overflow | Fly::View | Fly::Navigate => {
+            Fly::View => self.view_scene(&mut s, &t, w, h),
+            Fly::Overflow | Fly::Navigate => {
                 s.heading(
                     r(18., 5., w - 36., 38.),
-                    match self.fly {
-                        Fly::Overflow => "その他のアプリ",
-                        Fly::Navigate => "タスク バー",
-                        _ => "タスク ビュー",
+                    if self.fly == Fly::Overflow {
+                        "その他のアプリ"
+                    } else {
+                        "タスク バー"
                     },
                     t.fg,
                     15.,
@@ -362,66 +386,128 @@ impl Bar {
             s.text(row.inset(6.), "該当するアプリはありません", t.hint, 13.)
         }
     }
+    fn view_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
+        let (cols, rows) = tenbar::layout::view_grid(w, h, self.cards.len());
+        let width = ((w - 64.) / cols as f64).floor().min(410.);
+        let height = ((h - 136.) / rows as f64).floor().min(260.);
+        let x = ((w - cols as f64 * width) / 2.).floor();
+        let y = 82. + ((h - 136. - height * rows as f64) / 2.).floor();
+        let body = if self.config.light {
+            0xe8eef1
+        } else {
+            0x1e2b34
+        };
+        s.fill(r(0., 0., w, h), body);
+        s.heading(r(36., 15., 320., 48.), "タスク ビュー", t.fg, 21.);
+        let desktop = r(w - 254., 18., 186., 40.);
+        if self.hit(Hit::Desktop, desktop) {
+            s.fill(desktop, t.hover)
+        }
+        s.glyph("network", desktop.at(10., 10., 20., 20.), t.fg);
+        s.text(
+            desktop.at(40., 0., 145., 40.),
+            "デスクトップの表示",
+            t.fg,
+            14.,
+        );
+        let leave = r(w - 62., 18., 40., 40.);
+        if self.hit(Hit::Dismiss, leave) {
+            s.fill(leave, t.hover)
+        }
+        s.glyph("close", leave.center(19., 19.), t.fg);
+        if self.cards.is_empty() {
+            s.center(
+                r(0., h / 2. - 25., w, 50.),
+                "開いているウィンドウがありません",
+                t.hint,
+                17.,
+            );
+        }
+        for i in 0..self.card_count() {
+            let index = self.offset + i;
+            let b = r(
+                x + (i % cols) as f64 * width,
+                y + (i / cols) as f64 * height,
+                width,
+                height,
+            )
+            .inset(8.);
+            self.window_card(s, t, index, b);
+        }
+        self.pager(s, t, w, h, self.cards.len());
+    }
     fn preview_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
         let count = self.card_count();
         let step = (w - 8.) / count.max(1) as f64;
         for i in 0..count {
             let index = i + self.offset;
-            let Some(c) = self.cards.get(index).cloned() else {
-                break;
-            };
             let b = r(4. + i as f64 * step, 4., step, 170.);
-            let over = self.hit(Hit::Card(index), b);
-            let close = b.at(b.w - 33., 0., 33., 30.);
-            let can_close = c.window.as_ref().is_some_and(|w| w.ax.is_some());
-            let closing = can_close && self.hit(Hit::Close(index), close);
-            if over || closing {
-                s.fill(b, t.hover)
-            }
-            let title = c
-                .window
-                .as_ref()
-                .map(|w| w.title.as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&c.app.name);
-            s.image(b.at(6., 5., 20., 20.), self.icon(&c.app.path));
-            s.text(b.at(31., 0., b.w - 68., 30.), title, t.fg, 12.);
-            if can_close {
-                if closing {
-                    s.fill(close, 0xe81123)
-                }
-                s.glyph(
-                    "close",
-                    close.center(14., 14.),
-                    if closing { WHITE } else { t.fg },
-                );
-            }
-            let body = b.at(6., 32., b.w - 12., 132.);
-            s.fill(body, t.bg);
-            if let Some(win) = &c.window
-                && let Some(img) = self.images.get(&win.id)
-            {
-                let scale = (body.w / win.size.0).min(body.h / win.size.1);
-                s.image(
-                    body.center(win.size.0 * scale, win.size.1 * scale),
-                    img.clone(),
-                );
-            } else {
-                s.image(
-                    body.at((body.w - 68.) / 2., 19., 68., 68.),
-                    self.icon(&c.app.path),
-                );
-                let label = if c.window.as_ref().is_some_and(|w| w.minimized) {
-                    "最小化中"
-                } else if !self.capture {
-                    "画面収録はオフ"
-                } else {
-                    &c.app.name
-                };
-                s.center(body.at(6., 94., body.w - 12., 26.), label, t.hint, 12.);
-            }
+            self.window_card(s, t, index, b);
         }
         self.pager(s, t, w, h, self.cards.len());
+    }
+    fn window_card(&mut self, s: &mut Scene, t: &Theme, index: usize, b: Rect) {
+        let Some(c) = self.cards.get(index).cloned() else {
+            return;
+        };
+        let over = self.hit(Hit::Card(index), b);
+        let close = b.at(b.w - 33., 0., 33., 30.);
+        let can_close = c.window.as_ref().is_some_and(|w| w.ax.is_some());
+        let closing = can_close && self.hit(Hit::Close(index), close);
+        if over || closing {
+            s.fill(b, t.hover)
+        }
+        if (self.fly == Fly::View || self.pop.key()) && self.selected == index && self.hot.is_none()
+        {
+            s.border(b, t.accent, 1.);
+        }
+        let title = c
+            .window
+            .as_ref()
+            .map(|w| w.title.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&c.app.name);
+        s.image(b.at(6., 5., 20., 20.), self.icon(&c.app.path));
+        s.text(b.at(31., 0., b.w - 68., 30.), title, t.fg, 12.);
+        if can_close && (over || closing) {
+            if closing {
+                s.fill(close, 0xe81123)
+            }
+            s.glyph(
+                "close",
+                close.center(14., 14.),
+                if closing { WHITE } else { t.fg },
+            );
+        }
+        let body = b.at(6., 32., b.w - 12., b.h - 38.);
+        s.fill(body, t.bg);
+        if let Some(win) = &c.window
+            && let Some(img) = self.images.get(&win.id)
+        {
+            let scale = (body.w / win.size.0).min(body.h / win.size.1);
+            s.image(
+                body.center(win.size.0 * scale, win.size.1 * scale),
+                img.clone(),
+            );
+        } else {
+            s.image(
+                body.at((body.w - 68.) / 2., (body.h - 96.) / 2., 68., 68.),
+                self.icon(&c.app.path),
+            );
+            let label = if c.window.as_ref().is_some_and(|w| w.minimized) {
+                "最小化中"
+            } else if !self.capture {
+                "画面収録はオフ"
+            } else {
+                &c.app.name
+            };
+            s.center(
+                body.at(6., (body.h + 50.) / 2., body.w - 12., 26.),
+                label,
+                t.hint,
+                12.,
+            );
+        }
     }
     fn calendar_scene(&mut self, s: &mut Scene, t: &Theme, w: f64) {
         let (year, month) = self.time.month(self.month);

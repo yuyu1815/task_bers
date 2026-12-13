@@ -59,6 +59,7 @@ pub enum Hit {
     Capture,
     Login,
     Quit,
+    Dismiss,
     Start,
     Desktop,
     Letter(char),
@@ -143,7 +144,8 @@ pub struct Bar {
     scanned: Instant,
     last_mouse: (f64, f64),
     hover_done: bool,
-    pub nav: usize,
+    cycle: tenbar::window_order::Cycle,
+    pub window_counts: HashMap<i32, usize>,
     timer: Option<Id>,
     idle: bool,
     workspace_dirty: bool,
@@ -232,7 +234,8 @@ impl Bar {
             scanned: now,
             last_mouse: (-1., -1.),
             hover_done: false,
-            nav: 0,
+            cycle: Default::default(),
+            window_counts: HashMap::new(),
             timer: None,
             idle: false,
             workspace_dirty: false,
@@ -250,8 +253,9 @@ impl Bar {
     }
     pub fn run(&mut self) {
         self.timer = Some(self.bar.timer());
-        self.full =
-            self.config.hide_fullscreen && windows::fullscreen(self.active, self.config.display);
+        let (full, counts) = windows::overview(self.active, self.config.display);
+        self.full = self.config.hide_fullscreen && full;
+        self.window_counts = counts;
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(self.config.win_combos);
         self.draw_bar();
@@ -402,7 +406,11 @@ impl Bar {
                 (344., 118.)
             }
             Fly::Tray => (272., 202.),
-            Fly::View | Fly::Overflow | Fly::Navigate => {
+            Fly::View => {
+                self.collect_cards();
+                (self.screen.w, self.screen.h)
+            }
+            Fly::Overflow | Fly::Navigate => {
                 self.results = if fly == Fly::Overflow {
                     let count = self
                         .cells
@@ -410,8 +418,6 @@ impl Bar {
                         .filter(|(i, _)| matches!(i, Item::App(_)))
                         .count();
                     self.apps.iter().skip(count).cloned().collect()
-                } else if fly == Fly::View {
-                    self.running.clone()
                 } else {
                     self.apps.clone()
                 };
@@ -419,6 +425,9 @@ impl Bar {
             }
         };
         self.position(w, h);
+        if self.fly == Fly::View {
+            self.request_previews()
+        }
         self.draw_popup();
         self.draw_bar();
         if !self.demo {
@@ -491,7 +500,41 @@ impl Bar {
             mac::activate(previous);
         }
     }
+    fn collect_cards(&mut self) {
+        self.cards.clear();
+        if self.demo {
+            self.cards.extend(self.running.iter().map(|a| Card {
+                app: a.clone(),
+                window: None,
+            }));
+            return;
+        }
+        let pids = self.running.iter().map(|a| a.pid).collect::<Vec<_>>();
+        let mut all = windows::for_apps(&pids);
+        for app in &self.running {
+            let wins = all.remove(&app.pid).unwrap_or_default();
+            if wins.is_empty() {
+                if app.hidden {
+                    self.cards.push(Card {
+                        app: app.clone(),
+                        window: None,
+                    })
+                }
+                continue;
+            }
+            self.cards.extend(wins.into_iter().map(|win| Card {
+                app: app.clone(),
+                window: Some(win),
+            }))
+        }
+        self.cards.sort_by_key(|c| c.app.pid != self.active);
+    }
     pub fn card_count(&self) -> usize {
+        if self.fly == Fly::View {
+            let (cols, rows) =
+                layout::view_grid(self.pop.frame.w, self.pop.frame.h, self.cards.len());
+            return (cols * rows).min(self.cards.len());
+        }
         let available = self.screen.w
             - if self.config.edge.vertical() {
                 self.bar.frame.w
@@ -517,6 +560,16 @@ impl Bar {
         let (tx, rx) = mpsc::channel();
         windows::capture(&wins, tx);
         self.receiver = Some(rx);
+    }
+    pub fn stacked(&self, app: &App) -> bool {
+        app.running()
+            && self
+                .running
+                .iter()
+                .filter(|a| a.path == app.path)
+                .map(|a| self.window_counts.get(&a.pid).copied().unwrap_or(1))
+                .sum::<usize>()
+                > 1
     }
     fn cards_for(&self, a: &App) -> Vec<Card> {
         let mut cards = vec![];
@@ -550,6 +603,9 @@ impl Bar {
             return;
         };
         self.dismiss();
+        if !cycle {
+            self.cycle.clear()
+        }
         if new || !app.running() {
             if !mac::launch(&app.path, new) {
                 self.message("アプリが見つかりません。右クリックでピン留めを外せます。")
@@ -562,8 +618,13 @@ impl Bar {
             return;
         }
         if cycle && cards.len() > 1 {
-            self.nav = (self.nav + 1) % cards.len();
-            self.raise(&cards[self.nav]);
+            let keys = cards
+                .iter()
+                .map(|card| (card.app.pid, card.window.as_ref().map_or(0, Window::token)))
+                .collect::<Vec<_>>();
+            let active = cards.iter().any(|c| c.app.pid == self.active);
+            let to = self.cycle.next(&app.path, &keys, active);
+            self.raise(&cards[to]);
             return;
         }
         if let Some(card) = cards.first() {
@@ -731,8 +792,13 @@ impl Bar {
         {
             self.over(i)
         }
-        if self.fly == Fly::Preview {
-            if !in_pop && !inside && self.left.elapsed().as_millis() > 320 {
+        if matches!(self.fly, Fly::Preview | Fly::View) {
+            let away = if self.fly == Fly::Preview {
+                !in_pop && !inside && self.left.elapsed().as_millis() > 320
+            } else {
+                !self.pop.key() && self.opened.elapsed().as_millis() > 300
+            };
+            if away {
                 self.dismiss()
             } else {
                 let mut changed = false;
@@ -745,7 +811,9 @@ impl Bar {
                 if changed {
                     self.draw_popup()
                 }
-                if self.preview_time.elapsed().as_millis() > 1400 {
+                if self.preview_time.elapsed().as_millis()
+                    > if self.fly == Fly::View { 2000 } else { 850 }
+                {
                     self.request_previews()
                 }
             }
@@ -788,7 +856,7 @@ impl Bar {
             self.active = front;
             if changed && self.down.is_none() {
                 self.regroup();
-                if self.fly == Fly::Preview
+                if matches!(self.fly, Fly::Preview | Fly::View)
                     && self
                         .cards
                         .iter()
@@ -811,8 +879,12 @@ impl Bar {
         if self.check_permissions.elapsed().as_secs() >= 3 {
             self.check_permissions = now;
             let screen = Self::screen(&self.config);
-            let full = self.config.hide_fullscreen
-                && windows::fullscreen(self.active, self.config.display);
+            let (full, counts) = windows::overview(self.active, self.config.display);
+            let full = self.config.hide_fullscreen && full;
+            if self.window_counts != counts {
+                self.window_counts = counts;
+                self.draw_bar();
+            }
             if full != self.full {
                 self.full = full;
                 if !full && !self.config.auto_hide {
@@ -841,14 +913,14 @@ impl Bar {
         match self.fly {
             Fly::Start => (((h - 8.) / tenbar::launcher::ROW).floor() as usize).max(1),
             Fly::Search => self.search_rows(),
-            Fly::Preview => self.card_count().max(1),
+            Fly::Preview | Fly::View => self.card_count().max(1),
             _ => (((h - 74.) / 42.).round() as usize).max(1),
         }
     }
     fn scroll(&mut self, amount: i32) {
         let length = if matches!(self.fly, Fly::Start | Fly::Search) {
             self.launch_length()
-        } else if self.fly == Fly::Preview {
+        } else if matches!(self.fly, Fly::Preview | Fly::View) {
             self.cards.len()
         } else {
             self.results.len()
@@ -861,7 +933,7 @@ impl Bar {
             .selected
             .max(self.offset)
             .min(self.offset + self.rows() - 1);
-        if self.fly == Fly::Preview {
+        if matches!(self.fly, Fly::Preview | Fly::View) {
             self.request_previews()
         }
         self.draw_popup();
@@ -883,7 +955,7 @@ impl Bar {
             self.draw_popup();
             return;
         }
-        let n = if self.fly == Fly::Preview {
+        let n = if matches!(self.fly, Fly::Preview | Fly::View) {
             self.cards.len()
         } else {
             self.results.len()
@@ -898,7 +970,7 @@ impl Bar {
         if self.selected >= self.offset + self.rows() {
             self.offset = self.selected + 1 - self.rows()
         }
-        if self.fly == Fly::Preview {
+        if matches!(self.fly, Fly::Preview | Fly::View) {
             self.request_previews()
         }
         self.draw_popup();
@@ -915,13 +987,21 @@ impl Bar {
                 self.draw_popup()
             }
             53 => self.dismiss(),
+            125 | 126 if self.fly == Fly::View && !self.cards.is_empty() => {
+                let (cols, _) =
+                    layout::view_grid(self.pop.frame.w, self.pop.frame.h, self.cards.len());
+                let count = self.cards.len();
+                let next = (self.selected + if code == 125 { cols } else { count - cols }) % count;
+                self.selected = (next + count - 1) % count;
+                self.step(false)
+            }
             123 | 126 => self.step(true),
             124 | 125 | 48 => self.step(false),
             36 | 76 if matches!(self.fly, Fly::Start | Fly::Search) => self.choose_result(),
             36 | 76 => {
                 if self.fly == Fly::Jump {
                     self.action(Hit::Menu(self.selected), false)
-                } else if self.fly == Fly::Preview {
+                } else if matches!(self.fly, Fly::Preview | Fly::View) {
                     self.action(Hit::Card(self.selected), false)
                 } else if let Some(a) = self.results.get(self.selected) {
                     self.action(Hit::Launch(a.path.clone()), false)
@@ -1080,6 +1160,7 @@ impl Bar {
                 }
             }
             Hit::Quit => self.quit(),
+            Hit::Dismiss => self.dismiss(),
             Hit::Start => self.start(),
             Hit::Desktop => self.desktop(),
             Hit::Rail => {
@@ -1126,6 +1207,10 @@ impl Bar {
     }
     fn pop_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
         let hit = self.hit_at(x, y);
+        if self.fly == Fly::View && hit.is_none() && matches!(kind, Pointer::Up) {
+            self.dismiss();
+            return;
+        }
         match kind {
             Pointer::Down => {
                 self.popup_down = hit.clone();
@@ -1350,6 +1435,7 @@ pub fn snapshots() {
         a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
     });
     bar.active = 100;
+    bar.window_counts.insert(100, 3);
     bar.running = bar.apps.iter().filter(|a| a.running()).cloned().collect();
     bar.time = Date {
         year: 2026,
