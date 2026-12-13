@@ -1724,16 +1724,28 @@ pub fn check_capture() -> Result<(), String> {
         id,
         frame,
     };
+    let small = check_size(&own, false)?;
+    let large = check_size(&own, true)?;
+    state.pop.hide();
+    if large.0 <= small.0 || large.1 <= small.1 {
+        return Err("the detailed preview was not larger".into());
+    }
+    Ok(())
+}
+fn check_size(own: &Window, detail: bool) -> Result<(f64, f64), String> {
     let (tx, rx) = mpsc::channel();
-    windows::capture(&[own], tx);
     let start = Instant::now();
+    if detail {
+        windows::peek(own, tx)
+    } else {
+        windows::capture(std::slice::from_ref(own), tx);
+    }
     loop {
         match rx.try_recv() {
             Ok((n, img)) => {
-                assert_eq!(id, n);
+                assert_eq!(own.id, n);
                 let native = img.ns_image();
                 let size: objc2_foundation::NSSize = unsafe { objc2::msg_send![&*native, size] };
-                state.pop.hide();
                 if size.width < 2. || size.height < 2. {
                     return Err("empty preview".into());
                 }
@@ -1743,7 +1755,7 @@ pub fn check_capture() -> Result<(), String> {
                     size.height,
                     start.elapsed().as_millis()
                 );
-                return Ok(());
+                return Ok((size.width, size.height));
             }
             Err(mpsc::TryRecvError::Disconnected) => return Err("no image returned".into()),
             Err(_) if start.elapsed().as_secs() > 6 => return Err("capture timed out".into()),
