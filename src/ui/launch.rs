@@ -70,6 +70,7 @@ pub struct Launcher {
     pub from_start: bool,
     pub drag_target: Option<usize>,
     pub tile_offset: usize,
+    sizing: Option<(bool, bool)>,
     pub recent: Vec<String>,
     found: Vec<Entry>,
     pub top: usize,
@@ -112,16 +113,97 @@ impl Bar {
                 });
             }
             self.rebuild_index();
-            let width = if self.config.tiles.is_empty() {
-                GRID
-            } else {
-                launcher::MENU_WIDTH
-            };
-            (width, launcher::MENU_HEIGHT)
+            self.start_size()
         } else {
             self.find();
             (818., 668.)
         }
+    }
+    fn available_space(&self) -> (f64, f64) {
+        if self.config.edge.vertical() {
+            (self.screen.w - self.bar.frame.w, self.screen.h)
+        } else {
+            (self.screen.w, self.screen.h - self.bar.frame.h)
+        }
+    }
+    fn start_size(&self) -> (f64, f64) {
+        let (w, h) = self.available_space();
+        launcher::start_dimensions(&self.config, w, h)
+    }
+    pub(super) fn start_grips(&self) -> [Option<Rect>; 2] {
+        use tenbar::model::Edge;
+        let (w, h) = (self.pop.frame.w, self.pop.frame.h);
+        let gx = if self.config.edge == Edge::Right {
+            0.
+        } else {
+            w - 5.
+        };
+        let gy = if self.config.edge == Edge::Bottom {
+            0.
+        } else {
+            h - 5.
+        };
+        let can_widen =
+            self.config.tiles.len() > 6 && launcher::groups(self.available_space().0) > 1;
+        [
+            can_widen.then_some(r(gx, 0., 5., h)),
+            Some(r(0., gy, w, 5.)),
+        ]
+    }
+    pub(super) fn resize_start(&mut self, x: f64, y: f64, kind: crate::Pointer) -> bool {
+        use crate::Pointer;
+        use tenbar::model::Edge;
+        if matches!(kind, Pointer::Down) {
+            let [across, up] = self
+                .start_grips()
+                .map(|g| g.is_some_and(|b| b.contains(x, y)));
+            self.launcher.sizing = (across || up).then_some((across, up));
+        }
+        let Some((across, up)) = self.launcher.sizing else {
+            return false;
+        };
+        if matches!(kind, Pointer::Up) {
+            self.launcher.sizing = None;
+            self.persist();
+        } else if matches!(kind, Pointer::Drag) {
+            let (aw, ah) = self.available_space();
+            let old = (self.pop.frame.w, self.pop.frame.h);
+            if across {
+                let width = if self.config.edge == Edge::Right {
+                    old.0 - x
+                } else {
+                    x
+                };
+                let limit = launcher::groups(aw)
+                    .min(self.config.tiles.len().div_ceil(6))
+                    .max(1);
+                self.config.start_groups = ((width / GRID).round() as usize)
+                    .saturating_sub(1)
+                    .clamp(1, limit.min(255)) as u8;
+            }
+            if up {
+                let height = if self.config.edge == Edge::Bottom {
+                    old.1 - y
+                } else {
+                    y
+                };
+                self.config.start_height = height.round().clamp(304., ah.max(304.)) as u16;
+            }
+            let (w, h) = self.start_size();
+            if old != (w, h) {
+                self.launcher.focus = Focus::Idle;
+                self.launcher.keyboard = false;
+                self.launcher.rail = false;
+                self.launcher.tile_offset = 0;
+                self.position(w, h);
+                self.offset = self
+                    .offset
+                    .min(self.launch_length().saturating_sub(self.rows()));
+                self.show_editor(false);
+                self.draw_popup();
+            }
+        }
+        true
     }
     fn rebuild_index(&mut self) {
         let added = if self.config.show_added {
@@ -302,7 +384,8 @@ impl Bar {
             0
         };
         let old = self.launcher.focus;
-        let next = old.next(code, tile_count);
+        let groups = launcher::groups(self.pop.frame.w);
+        let next = old.next(code, tile_count, groups);
         self.launcher.focus = next;
         self.launcher.alphabet = false;
         self.launcher.rail = matches!(next, Focus::Rail(_));
@@ -319,7 +402,8 @@ impl Bar {
             Focus::Tile(i) => {
                 let rows = launcher::tile_rows(self.pop.frame.h);
                 let offset = &mut self.launcher.tile_offset;
-                *offset = (*offset).min(i / 3).max((i / 3 + 1).saturating_sub(rows));
+                let (_, y) = launcher::tile_cell(i, groups);
+                *offset = (*offset).min(y).max((y + 1).saturating_sub(rows));
             }
             Focus::Rail(_) => {}
         }
@@ -408,7 +492,10 @@ impl Bar {
         self.draw_popup()
     }
     pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
-        if self.fly != Fly::Start || self.launcher.focus != Focus::Idle {
+        if self.fly != Fly::Start
+            || self.launcher.focus != Focus::Idle
+            || self.launcher.sizing.is_some()
+        {
             return;
         }
         if self.pop.frame.contains(x, y)
@@ -519,25 +606,35 @@ impl Bar {
                 );
             }
         }
-        if w > GRID {
+        let groups = launcher::groups(w);
+        if groups > 0 {
             let rows = launcher::tile_rows(h);
-            let start = self.launcher.tile_offset * 3;
-            let clipped = self.config.tiles.len().div_ceil(3) > rows;
+            let clipped = launcher::tile_height(self.config.tiles.len(), groups) > rows;
             let mut y = 8.;
             for row in 0..rows {
-                let index = start + row * 3;
-                if index >= self.config.tiles.len() {
-                    break;
-                }
-                if row == 0 || index == 6 {
-                    let title = if index < 6 {
-                        "仕事効率化"
-                    } else {
-                        "探る"
-                    };
-                    s.text(r(GRID, y, 242., 36.), title, t.fg, 13.);
+                let line = self.launcher.tile_offset + row;
+                let heading = row == 0
+                    || line.is_multiple_of(2) && y + 36. + 104. * (rows - row) as f64 - 4. <= h;
+                if heading {
+                    for section in 0..groups {
+                        let index = launcher::tile_index(section * 3, line, groups).unwrap();
+                        if index >= self.config.tiles.len() {
+                            continue;
+                        }
+                        let title = match index / 6 {
+                            0 => "仕事効率化",
+                            1 => "探る",
+                            _ => "その他",
+                        };
+                        s.text(
+                            r(GRID * (1 + section) as f64, y, 242., 36.),
+                            title,
+                            t.fg,
+                            13.,
+                        );
+                    }
                     if clipped && row == 0 {
-                        for (d, x, g) in [(-1, GRID + 246., "tray"), (1, GRID + 278., "down")] {
+                        for (d, x, g) in [(-1, w - 78., "tray"), (1, w - 46., "down")] {
                             let b = r(x, y, 30., 34.);
                             if self.hit(Hit::Tiles(d), b) {
                                 s.fill(b, hover)
@@ -545,14 +642,19 @@ impl Bar {
                             s.glyph(g, b.center(13., 13.), t.fg);
                         }
                     }
-                    y += 40.;
+                    y += if row == 0 { 40. } else { 36. };
                 }
-                for col in 0..3 {
-                    let i = index + col;
+                for col in 0..3 * groups {
+                    let i = launcher::tile_index(col, line, groups).unwrap();
                     let Some(path) = self.config.tiles.get(i).cloned() else {
                         break;
                     };
-                    let b = r(GRID + col as f64 * 104., y, 100., 100.);
+                    let b = r(
+                        GRID * (1 + col / 3) as f64 + (col % 3) as f64 * 104.,
+                        y,
+                        100.,
+                        100.,
+                    );
                     let app = self
                         .catalog
                         .iter()

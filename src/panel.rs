@@ -19,7 +19,7 @@ struct Surface {
     child: bool,
     scene: RefCell<Scene>,
     translucent: Cell<bool>,
-    grip: Cell<Option<(Rect, bool)>>,
+    grip: Cell<[Option<Rect>; 2]>,
 }
 define_class!(
     #[unsafe(super(NSView))]
@@ -31,9 +31,10 @@ define_class!(
         fn flipped(&self)->bool{true}
         #[unsafe(method(resetCursorRects))]
         fn cursors(&self) {
-            if let Some((b,vertical)) = self.ivars().grip.get() {
+            for (axis, handle) in self.ivars().grip.get().into_iter().enumerate() {
+                let Some(b) = handle else { continue };
                 unsafe {
-                    let cursor: Id = if vertical {
+                    let cursor: Id = if axis==0 {
                         msg_send![class!(NSCursor),resizeLeftRightCursor]
                     } else {
                         msg_send![class!(NSCursor),resizeUpDownCursor]
@@ -221,7 +222,7 @@ impl Panel {
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
             let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new(None)})),initWithFrame:rect(frame)];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new([None,None])})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
@@ -332,7 +333,13 @@ impl Panel {
         }
     }
     pub fn grip(&self, handle: Option<Rect>, vertical: bool) {
-        let state = handle.map(|b| (b, vertical));
+        self.grips(if vertical {
+            [handle, None]
+        } else {
+            [None, handle]
+        })
+    }
+    pub fn grips(&self, state: [Option<Rect>; 2]) {
         if self.view.ivars().grip.replace(state) != state {
             unsafe {
                 let _: () = msg_send![&*self.win,invalidateCursorRectsForView:&*self.view];

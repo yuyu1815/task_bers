@@ -87,6 +87,8 @@ pub struct Config {
     pub small: bool,
     pub bar_rows: u8,
     pub vertical_width: u16,
+    pub start_height: u16,
+    pub start_groups: u8,
     pub auto_hide: bool,
     pub hide_fullscreen: bool,
     pub fit_windows: bool,
@@ -135,6 +137,8 @@ impl Default for Config {
             small: false,
             bar_rows: 1,
             vertical_width: 0,
+            start_height: crate::launcher::MENU_HEIGHT as u16,
+            start_groups: 1,
             auto_hide: false,
             hide_fullscreen: true,
             fit_windows: false,
@@ -173,6 +177,8 @@ impl Config {
                 .collect();
             c.win_combos = false;
         }
+        c.start_height = c.start_height.max(304);
+        c.start_groups = c.start_groups.max(1);
         c.bar_rows = c.bar_rows.clamp(1, 12);
         c.delay_ms = c.delay_ms.clamp(100, 2000);
         Ok(c)

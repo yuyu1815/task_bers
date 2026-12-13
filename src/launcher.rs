@@ -4,7 +4,6 @@ use crate::model::App;
 use std::collections::BTreeMap;
 
 pub const HEADINGS: &str = "#ABCDEFGHIJKLMNOPQRSTUVWXYZあかさたなはまやらわ他";
-pub const MENU_WIDTH: f64 = 648.;
 pub const MENU_HEIGHT: f64 = 638.;
 pub const RAIL: f64 = 48.;
 pub const GRID: f64 = 324.;
@@ -78,12 +77,42 @@ pub fn with_added(apps: &[App], added: &[usize], expanded: bool) -> Vec<Row> {
     rows
 }
 
+pub fn groups(width: f64) -> usize {
+    ((width / GRID).floor() as usize).saturating_sub(1)
+}
+
+/// A tile group contains three columns and two rows. Widening the
+/// launcher moves whole groups to the right without changing pin order.
+pub fn tile_cell(index: usize, groups: usize) -> (usize, usize) {
+    let groups = groups.max(1);
+    let block = index / 6;
+    (
+        (block % groups) * 3 + index % 3,
+        (block / groups) * 2 + (index / 3) % 2,
+    )
+}
+pub fn tile_index(x: usize, y: usize, groups: usize) -> Option<usize> {
+    (x < groups * 3).then(|| (y / 2 * groups + x / 3) * 6 + y % 2 * 3 + x % 3)
+}
+pub fn tile_height(count: usize, groups: usize) -> usize {
+    let capacity = 6 * groups.max(1);
+    2 * (count / capacity) + (count % capacity).div_ceil(3).min(2)
+}
 pub fn tile_rows(height: f64) -> usize {
-    let room = (height - 44.).max(0.);
-    let gap = if room >= 3. * 104. + 40. { 40. } else { 0. };
-    (((room - gap) / 104.).floor() as usize)
-        .max(1)
-        .min(if gap == 0. { 2 } else { usize::MAX })
+    // 8pt margin, 40pt heading, then an extra heading every two rows.
+    let pairs = ((height - 8.).max(0.) / 244.).floor() as usize;
+    (pairs * 2 + usize::from(height >= 148. + 244. * pairs as f64)).max(1)
+}
+pub fn start_dimensions(c: &crate::model::Config, width: f64, height: f64) -> (f64, f64) {
+    let n = usize::from(c.start_groups)
+        .min(groups(width))
+        .min(c.tiles.len().div_ceil(6));
+    (
+        (GRID * (n + 1) as f64).min(width),
+        f64::from(c.start_height)
+            .clamp(304., height.max(304.))
+            .min(height),
+    )
 }
 
 pub fn move_tile(tiles: &mut Vec<String>, path: String, to: usize) {
@@ -172,7 +201,7 @@ pub enum Focus {
     Rail(usize),
 }
 impl Focus {
-    pub fn next(self, code: u16, tiles: usize) -> Self {
+    pub fn next(self, code: u16, tiles: usize, groups: usize) -> Self {
         use Focus::*;
         let first = if tiles > 0 { Tile(0) } else { Rail(0) };
         match (code, self) {
@@ -189,11 +218,22 @@ impl Focus {
             (123, Idle | List) => Rail(0),
             (124, Rail(_)) => List,
             (124, Idle | List) if tiles > 0 => Tile(0),
-            (123, Tile(i)) if i.is_multiple_of(3) => List,
-            (123, Tile(i)) => Tile(i - 1),
-            (124, Tile(i)) if i % 3 != 2 && i + 1 < tiles => Tile(i + 1),
-            (125, Tile(i)) if i + 3 < tiles => Tile(i + 3),
-            (126, Tile(i)) if i >= 3 => Tile(i - 3),
+            (123..=126, Tile(i)) => {
+                let (x, y) = tile_cell(i, groups);
+                if code == 123 && x == 0 {
+                    return List;
+                }
+                let (next_x, next_y) = match code {
+                    123 => (x - 1, y),
+                    124 => (x + 1, y),
+                    125 => (x, y + 1),
+                    _ => (x, y.saturating_sub(1)),
+                };
+                tile_index(next_x, next_y, groups)
+                    .filter(|j| *j < tiles)
+                    .map(Tile)
+                    .unwrap_or(self)
+            }
             (125, Rail(i)) => Rail((i + 1) % 6),
             (126, Rail(i)) => Rail((i + 5) % 6),
             (125 | 126, Idle) => List,
@@ -204,20 +244,39 @@ impl Focus {
 #[test]
 fn tab_and_arrows_stay_on_visible_tiles() {
     use Focus::*;
-    assert_eq!(Idle.next(48, 9).next(48, 9), Tile(0));
-    assert_eq!(Tile(0).next(125, 4).next(124, 4), Tile(3));
-    assert_eq!(Tile(3).next(123, 4), List);
-    assert_eq!(List.next(48, 0), Rail(0));
-    assert_eq!(Rail(0).next(BACK_TAB, 0), List);
-    assert_eq!(Rail(0).next(126, 0), Rail(5));
-    assert_eq!(Rail(5).next(125, 0), Rail(0));
+    assert_eq!(Idle.next(48, 9, 1).next(48, 9, 1), Tile(0));
+    assert_eq!(Tile(0).next(125, 4, 1).next(124, 4, 1), Tile(3));
+    assert_eq!(Tile(3).next(123, 4, 1), List);
+    assert_eq!(List.next(48, 0, 1), Rail(0));
+    assert_eq!(Rail(0).next(BACK_TAB, 0, 1), List);
+    assert_eq!(Rail(0).next(126, 0, 1), Rail(5));
+    assert_eq!(Rail(5).next(125, 0, 1), Rail(0));
     for count in 1..32 {
         for i in 0..count {
             for code in [123, 124, 125, 126, 48, BACK_TAB] {
-                if let Tile(k) = Tile(i).next(code, count) {
+                if let Tile(k) = Tile(i).next(code, count, 1) {
                     assert!(k < count);
                 }
             }
         }
     }
+}
+
+#[test]
+fn widened_tiles_and_keyboard_follow_the_same_grid() {
+    use Focus::*;
+    for groups in 1..=6 {
+        for count in 0..86 {
+            let mut height = 0;
+            for i in 0..count {
+                let (x, y) = tile_cell(i, groups);
+                height = height.max(y + 1);
+                assert_eq!(tile_index(x, y, groups), Some(i));
+            }
+            assert_eq!(height, tile_height(count, groups));
+        }
+    }
+    assert_eq!(Tile(2).next(124, 9, 2), Tile(6));
+    assert_eq!(Tile(6).next(123, 9, 2), Tile(2));
+    assert_eq!(Tile(3).next(125, 13, 2), Tile(12));
 }

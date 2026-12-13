@@ -431,6 +431,11 @@ impl Bar {
             panel = self.menu.place(panel, self.screen);
         }
         self.pop.set(panel);
+        self.pop.grips(if self.fly == Fly::Start {
+            self.start_grips()
+        } else {
+            [None, None]
+        });
     }
     pub fn open(&mut self, fly: Fly, item: Item, focus: bool) {
         if self.hidden {
@@ -1304,12 +1309,11 @@ impl Bar {
             Hit::Settings => self.settings_menu(),
             Hit::Power => self.power_menu(),
             Hit::Tiles(n) => {
-                let max = self
-                    .config
-                    .tiles
-                    .len()
-                    .div_ceil(3)
-                    .saturating_sub(tenbar::launcher::tile_rows(self.pop.frame.h));
+                let max = tenbar::launcher::tile_height(
+                    self.config.tiles.len(),
+                    tenbar::launcher::groups(self.pop.frame.w),
+                )
+                .saturating_sub(tenbar::launcher::tile_rows(self.pop.frame.h));
                 self.launcher.tile_offset = self
                     .launcher
                     .tile_offset
@@ -1445,6 +1449,9 @@ impl Bar {
         self.save()
     }
     fn pop_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
+        if self.fly == Fly::Start && self.resize_start(x, y, kind) {
+            return;
+        }
         let hit = self.hit_at(x, y);
         if self.fly == Fly::View && hit.is_none() && matches!(kind, Pointer::Up) {
             self.dismiss();

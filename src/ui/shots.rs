@@ -137,6 +137,7 @@ pub fn snapshots() {
     bar.pop.snapshot("target/shots/map.png");
     panel_checks(&mut bar);
     resize_checks(bar.time);
+    start_resize_checks(&mut bar);
 }
 
 /// Off-screen AppKit integration, including animation selectors and reflow
@@ -392,4 +393,44 @@ fn resize_checks(time: Date) {
     }
     assert_eq!(bar.config.vertical_width, 200);
     assert_eq!(bar.config.bar_rows, 3);
+}
+fn start_resize_checks(bar: &mut Bar) {
+    bar.dismiss();
+    bar.config = Config::default();
+    bar.screen = r(0., 0., 1200., 800.);
+    bar.layout();
+    bar.start();
+    assert_eq!(bar.pop.frame.w, 648.);
+    bar.pop_mouse(647., 310., Pointer::Down, 0);
+    bar.pop_mouse(930., 310., Pointer::Drag, 0);
+    bar.pop_mouse(930., 310., Pointer::Up, 0);
+    assert_eq!(bar.pop.frame.w, 972.);
+    bar.pop_mouse(415., 1., Pointer::Down, 0);
+    bar.pop_mouse(415., 238., Pointer::Drag, 0);
+    bar.pop_mouse(415., 0., Pointer::Up, 0);
+    assert_eq!(bar.pop.frame.h, 400.);
+    let frame = bar.pop.frame;
+    let tiles = bar
+        .hits
+        .iter()
+        .filter(|(hit, _)| matches!(hit, Hit::Tile(..)))
+        .count();
+    assert_eq!(tiles, bar.config.tiles.len());
+    for (hit, b) in &bar.hits {
+        if let Hit::Tile(i, _) = hit {
+            assert!(b.x + b.w <= frame.w && b.y + b.h <= frame.h);
+            if *i == 6 {
+                assert_eq!(b.x, 648.);
+                assert_eq!(b.y, 48.);
+            }
+        }
+    }
+    bar.pop.snapshot("target/shots/wide.png");
+    bar.dismiss();
+    bar.start();
+    assert_eq!(bar.pop.frame, frame);
+    bar.type_search("電卓".to_owned());
+    bar.keyboard(53);
+    assert_eq!(bar.pop.frame, frame);
+    bar.dismiss();
 }
