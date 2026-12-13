@@ -11,13 +11,14 @@ use objc2::{
 };
 use objc2_app_kit::{NSEvent, NSPanel, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSString};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use tenbar::layout::{Rect, r};
 
 struct Surface {
     popup: bool,
     child: bool,
     scene: RefCell<Scene>,
+    translucent: Cell<bool>,
 }
 define_class!(
     #[unsafe(super(NSView))]
@@ -32,7 +33,7 @@ define_class!(
         #[unsafe(method(acceptsFirstMouse:))]
         fn first(&self,_event:&NSEvent)->bool{true}
         #[unsafe(method(drawRect:))]
-        fn draw(&self,_dirty:NSRect){self.ivars().scene.borrow().draw()}
+        fn draw(&self,_dirty:NSRect){self.ivars().scene.borrow().draw(self.ivars().translucent.get())}
         #[unsafe(method(draggingEntered:))]
         fn enter_drop(&self,info:&AnyObject)->usize{usize::from(dropped_app(info).is_some())}
         #[unsafe(method(performDragOperation:))]
@@ -143,6 +144,8 @@ pub struct Panel {
     view: Retained<Canvas>,
     field: Id,
     pub frame: Rect,
+    material: Option<Id>,
+    appearance: Option<(bool, bool)>,
 }
 impl Panel {
     pub fn new(popup: bool) -> Self {
@@ -157,6 +160,7 @@ impl Panel {
         unsafe {
             let win: Retained<Sheet> = msg_send![Sheet::alloc(mtm),initWithContentRect:rect(frame),styleMask:128usize,backing:2usize,defer:false];
             let _: () = msg_send![&*win,setReleasedWhenClosed:false];
+            let _: () = msg_send![&*win,setAnimationBehavior:2isize];
             let _: () = msg_send![&*win,setHidesOnDeactivate:false];
             let _: () = msg_send![&*win,setBecomesKeyOnlyIfNeeded:true];
             let _: () =
@@ -166,7 +170,7 @@ impl Panel {
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
             let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default()})),initWithFrame:rect(frame)];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false)})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
@@ -199,6 +203,80 @@ impl Panel {
                 view,
                 field,
                 frame,
+                material: None,
+                appearance: None,
+            }
+        }
+    }
+    /// Ask WindowServer to blend the desktop. This uses no screen capture.
+    pub fn material(&mut self, light: bool, enabled: bool) {
+        unsafe {
+            let reduce: bool = msg_send![
+                &*crate::mac::workspace(),
+                accessibilityDisplayShouldReduceTransparency
+            ];
+            let enabled = enabled && !reduce;
+            if self.appearance == Some((light, enabled)) {
+                return;
+            }
+            self.appearance = Some((light, enabled));
+            if enabled && self.material.is_none() {
+                let raw: Allocated<AnyObject> = msg_send![class!(NSVisualEffectView), alloc];
+                let effect: Id = msg_send![raw,initWithFrame:self.view.bounds()];
+                let _: () = msg_send![&*effect,setBlendingMode:0isize];
+                let _: () = msg_send![&*effect,setMaterial:5isize];
+                let _: () = msg_send![&*self.win,setContentView:&*effect];
+                let _: () = msg_send![&*self.view,setAutoresizingMask:18usize];
+                let _: () = msg_send![&*effect,addSubview:&*self.view];
+                self.material = Some(effect);
+            }
+            if let Some(effect) = &self.material {
+                let appearance: Id = msg_send![class!(NSAppearance),appearanceNamed:&*ns(if light {"NSAppearanceNameAqua"}else{"NSAppearanceNameDarkAqua"})];
+                let _: () = msg_send![&**effect,setAppearance:&*appearance];
+                let _: () = msg_send![&**effect,setState:if enabled {1isize}else{2isize}];
+            }
+            let _: () = msg_send![&*self.win,setOpaque:!enabled];
+            let clear: Id = msg_send![class!(NSColor), clearColor];
+            let _: () = msg_send![&*self.win,setBackgroundColor:&*clear];
+            self.view.ivars().translucent.set(enabled);
+            self.view.setNeedsDisplay(true);
+        }
+    }
+    pub fn animate(&self, edge: tenbar::model::Edge, distance: f64) {
+        use tenbar::model::Edge;
+        unsafe {
+            let reduce: bool = msg_send![
+                &*crate::mac::workspace(),
+                accessibilityDisplayShouldReduceMotion
+            ];
+            if reduce {
+                return;
+            }
+            let _: () = msg_send![&*self.view,setWantsLayer:true];
+            let Some(layer): Option<Id> = ({ msg_send![&*self.view, layer] }) else {
+                return;
+            };
+            let axis = if edge.vertical() {
+                "transform.translation.x"
+            } else {
+                "transform.translation.y"
+            };
+            let delta = if matches!(edge, Edge::Top | Edge::Left) {
+                -distance
+            } else {
+                distance
+            };
+            let ease: Id =
+                msg_send![class!(CAMediaTimingFunction),functionWithName:&*ns("easeOut")];
+            for (key, start, end) in [(axis, delta, 0.), ("opacity", 0.30, 1.)] {
+                let anim: Id = msg_send![class!(CABasicAnimation),animationWithKeyPath:&*ns(key)];
+                let a: Id = msg_send![class!(NSNumber),numberWithDouble:start];
+                let b: Id = msg_send![class!(NSNumber),numberWithDouble:end];
+                let _: () = msg_send![&*anim,setFromValue:&*a];
+                let _: () = msg_send![&*anim,setToValue:&*b];
+                let _: () = msg_send![&*anim,setDuration:if distance>10. {0.155f64}else{0.095f64}];
+                let _: () = msg_send![&*anim,setTimingFunction:&*ease];
+                let _: () = msg_send![&*layer,addAnimation:&*anim,forKey:&*ns(key)];
             }
         }
     }
@@ -310,6 +388,8 @@ impl Panel {
     pub fn snapshot(&self, file: &str) {
         unsafe {
             let a = self.view.bounds();
+            assert_eq!(a.size.width, self.frame.w);
+            assert_eq!(a.size.height, self.frame.h);
             let rep: Id = msg_send![&*self.view,bitmapImageRepForCachingDisplayInRect:a];
             let _: () = msg_send![&*self.view,cacheDisplayInRect:a,toBitmapImageRep:&*rep];
             let props: Id = msg_send![class!(NSDictionary), dictionary];
@@ -319,3 +399,6 @@ impl Panel {
         }
     }
 }
+
+#[link(name = "QuartzCore", kind = "framework")]
+unsafe extern "C" {}

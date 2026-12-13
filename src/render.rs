@@ -30,7 +30,7 @@ impl Bar {
         let v = self.config.edge.vertical();
         let frame = self.bar.frame;
         let full = r(0., 0., frame.w, frame.h);
-        s.fill(full, t.bg);
+        s.background(full, t.bg, 0.73);
         if self.hidden {
             return s;
         }
@@ -199,7 +199,7 @@ impl Bar {
             (
                 width - 30.,
                 width - 278.,
-                "クイック設定",
+                "アクション センター",
                 "右端の吹き出しをクリック",
                 "アクセス許可・操作ガイド",
             ),
@@ -228,7 +228,15 @@ impl Bar {
         let (w, h) = (self.pop.frame.w, self.pop.frame.h);
         self.hits.clear();
         let full = r(0., 0., w, h);
-        s.fill(full, t.panel);
+        s.background(
+            full,
+            if self.config.light {
+                0xedf2f5
+            } else {
+                0x22313b
+            },
+            0.82,
+        );
         match self.fly {
             Fly::None => {}
             Fly::Tip => {
@@ -353,7 +361,7 @@ impl Bar {
         } else {
             0x1e2b34
         };
-        s.fill(r(0., 0., w, h), body);
+        s.background(r(0., 0., w, h), body, 0.58);
         s.heading(r(36., 15., 320., 48.), "タスク ビュー", t.fg, 21.);
         let desktop = r(w - 254., 18., 186., 40.);
         if self.hit(Hit::Desktop, desktop) {
@@ -466,199 +474,319 @@ impl Bar {
         }
     }
     fn calendar_scene(&mut self, s: &mut Scene, t: &Theme, w: f64) {
-        let (year, month) = self.time.month(self.month);
-        s.text(r(22., 9., w - 32., 55.), self.time.clock(true), t.fg, 37.);
-        let date = r(24., 62., w - 40., 25.);
+        use calendar::Level;
+        let cal = self.calendar;
+        let now = self.time;
+        let (year, month) = now.month(cal.offset);
+        s.text(r(22., 11., w - 32., 56.), now.clock(true), t.fg, 39.);
+        let date = r(24., 64., w - 40., 25.);
         let hot = self.hit(Hit::Today, date);
         s.text(
             date,
-            format!(
-                "{}年{}月{}日",
-                self.time.year, self.time.month, self.time.day
-            ),
+            format!("{}年{}月{}日", now.year, now.month, now.day),
             if hot { t.fg } else { t.accent },
-            13.,
+            14.,
         );
-        s.fill(r(0., 102., w, 1.), t.line);
-        s.heading(
-            r(24., 111., 180., 38.),
-            format!("{year}年{month}月"),
-            t.fg,
+        s.fill(r(0., 108., w, 1.), t.line);
+        let start = year.div_euclid(10) * 10;
+        let label = match cal.level {
+            Level::Days => format!("{year}年{month}月"),
+            Level::Months => format!("{year}年"),
+            Level::Years => format!("{start}年 － {}年", start + 9),
+        };
+        let head = r(20., 115., w - 148., 39.);
+        let hot = cal.level != Level::Years && self.hit(Hit::ZoomOut, head);
+        s.text(
+            head.at(4., 0., head.w - 4., head.h),
+            label,
+            if hot { t.accent } else { t.fg },
             15.,
         );
-        for (x, n, g) in [(w - 110., -1, "tray"), (w - 60., 1, "down")] {
-            let b = r(x, 111., 40., 38.);
+        for (x, n, g) in [(w - 108., -1, "tray"), (w - 60., 1, "down")] {
+            let b = r(x, 115., 48., 39.);
             if self.hit(Hit::Month(n), b) {
                 s.fill(b, t.hover)
             }
             s.glyph(g, b.center(19., 19.), t.fg)
         }
-        let step = ((w - 32.) / 7.).floor();
-        for (i, c) in "日月火水木金土".chars().enumerate() {
-            s.center(
-                r(16. + i as f64 * step, 151., step, 32.),
-                c.to_string(),
-                t.hint,
-                12.,
-            )
-        }
-        let first = calendar::first(year, month);
-        let last = calendar::days(year, month);
-        let (py, pm) = self.time.month(self.month - 1);
-        for i in 0..42 {
-            let d = i - first + 1;
-            let day = if d < 1 {
-                calendar::days(py, pm) + d
-            } else if d > last {
-                d - last
-            } else {
-                d
-            };
-            let b = r(
-                16. + (i % 7) as f64 * step,
-                184. + (i / 7) as f64 * 39.,
-                step,
-                39.,
-            );
-            let today = d == self.time.day && self.month == 0;
-            if today {
-                s.fill(b.inset(1.), BLUE);
-                s.border(b.inset(3.), t.panel, 1.)
+        let step = ((w - 24.) / 7.).floor();
+        if cal.level == Level::Days {
+            for (i, c) in "日月火水木金土".chars().enumerate() {
+                s.center(
+                    r(12. + i as f64 * step, 156., step, 34.),
+                    c.to_string(),
+                    t.hint,
+                    13.,
+                );
             }
-            s.center(
-                b,
-                day.to_string(),
+            for i in 0..42 {
+                let (y, m, d) = cal.day_at(now, i);
+                let b = r(
+                    12. + (i % 7) as f64 * step,
+                    190. + (i / 7) as f64 * 42.,
+                    step,
+                    42.,
+                );
+                let today = (y, m, d) == (now.year, now.month, now.day);
+                let selected = cal.selection.unwrap_or((now.year, now.month, now.day)) == (y, m, d);
+                let over = self.hit(Hit::PickDate(y, m, d), b);
                 if today {
+                    s.fill(b.inset(1.), BLUE);
+                }
+                if selected {
+                    s.border(b.inset(1.), if today { BLUE } else { t.accent }, 2.);
+                    if today {
+                        s.border(b.inset(3.), t.panel, 1.);
+                    }
+                } else if over {
+                    s.border(b.inset(1.), t.hint, 2.);
+                }
+                let fg = if today {
                     WHITE
-                } else if d < 1 || d > last {
-                    0x909090
+                } else if m != month {
+                    if self.config.light {
+                        0x858585
+                    } else {
+                        0x92a2aa
+                    }
                 } else {
                     t.fg
-                },
-                14.,
-            );
+                };
+                s.center(b, d.to_string(), fg, 14.);
+            }
+        } else {
+            let wide = (w - 24.) / 4.;
+            for i in 0..12 {
+                let b = r(
+                    12. + (i % 4) as f64 * wide,
+                    162. + (i / 4) as f64 * 91.,
+                    wide,
+                    91.,
+                );
+                let (y, m, title) = if cal.level == Level::Months {
+                    (year, i + 1, format!("{}月", i + 1))
+                } else {
+                    (start + i - 1, month, format!("{}年", start + i - 1))
+                };
+                let hot = self.hit(Hit::PickDate(y, m, 1), b);
+                let current = y == now.year && (cal.level == Level::Years || m == now.month);
+                if current {
+                    s.fill(b.inset(2.), BLUE);
+                }
+                if hot {
+                    s.border(b.inset(2.), t.hint, 2.);
+                }
+                s.center(
+                    b,
+                    title,
+                    if current {
+                        WHITE
+                    } else if cal.level == Level::Years && (i == 0 || i == 11) {
+                        t.hint
+                    } else {
+                        t.fg
+                    },
+                    15.,
+                );
+            }
         }
     }
     fn actions_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
-        s.heading(r(18., 9., w - 32., 36.), "クイック設定", t.fg, 19.);
+        let light = self.config.light;
+        let tile = if light { 0xe1e6eb } else { 0x44515a };
+        let section = if light { 0xfafcfe } else { 0x2e3b44 };
+        s.background(
+            r(0., 0., w, h),
+            if light { 0xeff3f7 } else { 0x222e36 },
+            0.68,
+        );
+        for (x, label, hit) in [
+            (14., "通知の管理", Hit::Url(menu::NOTIFY_URL)),
+            (w - 120., "操作ガイド  ↗", Hit::Help),
+        ] {
+            let b = r(x, 7., 106., 34.);
+            let hot = self.hit(hit, b);
+            s.center(b, label, if hot { t.fg } else { t.accent }, 13.);
+        }
+        s.glyph("start", r(21., 59., 17., 17.), t.fg);
+        s.heading(r(49., 49., 170., 37.), "TenBar", t.fg, 16.);
         s.text(
-            r(18., 46., w - 32., 24.),
-            "TenBar   •   Windows 10 スタイル",
+            r(w - 89., 49., 68., 37.),
+            format!("v{}", env!("CARGO_PKG_VERSION")),
             t.hint,
             12.,
         );
-        let guide = r(w - 107., 12., 96., 34.);
-        if self.hit(Hit::Help, guide) {
-            s.fill(guide, t.hover)
-        }
-        s.center(guide, "操作ガイド  ↗", t.accent, 12.);
-        for (i, (name, desc, on, action)) in [
+        let expanded = self.config.quick_expanded && h >= 574.;
+        let ty = h - if expanded { 216. } else { 80. };
+        let row_height = ((ty - 133.) / 4.).clamp(30., 64.).floor();
+        for (i, (name, sub, on, glyph, action)) in [
             (
                 "Windows キー",
                 "⌘ 単押しでスタート",
                 self.have_keys,
+                "start",
                 Hit::Input,
             ),
             (
                 "アクセシビリティ",
-                "個別のウィンドウ操作",
+                "窓の切り替え・最小化・閉じる",
                 self.ax,
+                "view",
                 Hit::Access,
             ),
             (
                 "画面収録",
-                "ウィンドウのサムネイル",
+                "ウィンドウのプレビュー",
                 self.capture,
+                "picture",
                 Hit::Capture,
             ),
             (
                 "ログイン時に起動",
                 "この Mac で自動起動",
                 self.login == 1,
+                "power",
                 Hit::Login,
             ),
         ]
         .into_iter()
         .enumerate()
         {
-            let b = r(8., 80. + i as f64 * 59., w - 16., 58.);
-            if self.hit(action, b) {
-                s.fill(b, t.hover)
+            let b = r(16., 93. + i as f64 * row_height, w - 32., row_height - 1.);
+            let hot = self.hit(action, b);
+            s.fill(b, if hot { tile } else { section });
+            s.glyph(
+                glyph,
+                b.at(0., 0., 46., b.h).center(17., 17.),
+                if on { t.accent } else { t.fg },
+            );
+            let double = row_height >= 48.;
+            s.text(
+                b.at(47., 0., b.w - 149., if double { b.h - 18. } else { b.h }),
+                name,
+                t.fg,
+                14.,
+            );
+            if double {
+                s.text(
+                    b.at(47., b.h / 2., b.w - 142., b.h / 2. - 4.),
+                    sub,
+                    t.hint,
+                    12.,
+                );
             }
-            s.text(b.at(12., 4., w - 110., 25.), name, t.fg, 14.);
-            s.text(b.at(12., 28., w - 110., 23.), desc, t.hint, 11.5);
+            let state = if on {
+                "オン"
+            } else if i == 3 && self.login == 2 {
+                "承認待ち"
+            } else if i == 3 || (i == 0 && self.config.win_key == tenbar::model::WinKey::Off) {
+                "オフ"
+            } else {
+                "未許可"
+            };
             s.center(
-                b.at(b.w - 86., 0., 62., 58.),
-                if on {
-                    "オン"
-                } else if i == 3 && self.login == 2 {
-                    "承認待ち"
-                } else if i == 3 || (i == 0 && self.config.win_key == tenbar::model::WinKey::Off) {
-                    "オフ"
-                } else {
-                    "未許可"
-                },
+                b.at(b.w - 91., 0., 62., b.h),
+                state,
                 if on { t.accent } else { t.hint },
                 12.,
             );
-            s.glyph("right", b.at(b.w - 24., 22., 12., 12.), t.hint);
+            s.glyph(
+                "right",
+                b.at(b.w - 28., 0., 25., b.h).center(12., 12.),
+                t.hint,
+            );
         }
-        s.fill(r(16., 321., w - 32., 1.), t.line);
-        for (i, (name, enabled, hit)) in [
+        if h >= 574. {
+            let expand = r(16., ty - 37., 132., 34.);
+            let hot = self.hit(Hit::Toggle(OptionKey::Expand), expand);
+            s.text(
+                expand,
+                if expanded {
+                    "折りたたむ"
+                } else {
+                    "展開"
+                },
+                if hot { t.fg } else { t.accent },
+                13.,
+            );
+        }
+        let settings = r(w - 139., ty - 37., 124., 34.);
+        let hot = self.hit(Hit::Settings, settings);
+        s.center(
+            settings,
+            "タスク バーの設定",
+            if hot { t.fg } else { t.accent },
+            13.,
+        );
+        let actions = [
             (
                 "自動非表示",
+                "down",
                 self.config.auto_hide,
                 Hit::Toggle(OptionKey::Auto),
             ),
             (
-                "小さいボタン",
-                self.config.small,
-                Hit::Toggle(OptionKey::Small),
-            ),
-            (
-                "ライトテーマ",
-                self.config.light,
-                Hit::Toggle(OptionKey::Light),
-            ),
-            (
                 "プレビュー",
+                "view",
                 self.config.previews,
                 Hit::Toggle(OptionKey::Previews),
             ),
-            ("バーの設定", false, Hit::Settings),
-            ("終了", false, Hit::Quit),
-        ]
-        .into_iter()
-        .enumerate()
+            (
+                "ネットワーク",
+                self.network.glyph(),
+                false,
+                Hit::Url(menu::NET_URL),
+            ),
+            (
+                "すべての設定",
+                "settings",
+                false,
+                Hit::Url(menu::SYSTEM_URL),
+            ),
+            (
+                "小さいボタン",
+                "minimize",
+                self.config.small,
+                Hit::Toggle(OptionKey::Small),
+            ),
+            ("ライトテーマ", "sun", light, Hit::Toggle(OptionKey::Light)),
+            (
+                "透明効果",
+                "picture",
+                self.config.transparent,
+                Hit::Toggle(OptionKey::Transparent),
+            ),
+            ("Bluetooth", "bluetooth", false, Hit::Url(menu::BT_URL)),
+            (
+                "固定",
+                "pin",
+                self.config.locked,
+                Hit::Toggle(OptionKey::Lock),
+            ),
+            ("サウンド", "sound", false, Hit::Url(menu::SOUND_URL)),
+            ("ガイド", "document", false, Hit::Help),
+            ("終了", "power", false, Hit::Quit),
+        ];
+        let step = ((w - 28.) / 4.).floor();
+        for (i, (label, glyph, on, hit)) in actions
+            .into_iter()
+            .take(if expanded { 12 } else { 4 })
+            .enumerate()
         {
-            let step = ((w - 24.) / 3.).floor();
             let b = r(
-                14. + (i % 3) as f64 * step,
-                h - 146. + (i / 3) as f64 * 68.,
+                16. + (i % 4) as f64 * step,
+                ty + (i / 4) as f64 * 68.,
                 step - 4.,
                 64.,
             );
-            let hot = self.hit(hit, b);
-            s.fill(b, if enabled { BLUE } else { t.hover });
-            if hot {
-                s.border(b, t.hint, 1.)
+            let over = self.hit(hit, b);
+            s.fill(b, if on { BLUE } else { tile });
+            if over {
+                s.border(b, t.hint, 1.);
             }
-            let fg = if enabled { WHITE } else { t.fg };
-            if i >= 4 {
-                s.glyph(
-                    if i == 4 { "settings" } else { "power" },
-                    b.at(10., 10., 16., 16.),
-                    fg,
-                )
-            } else {
-                s.text(
-                    b.at(10., 4., 80., 25.),
-                    if enabled { "オン" } else { "オフ" },
-                    fg,
-                    11.,
-                )
-            }
-            s.text(b.at(10., 32., b.w - 14., 28.), name, fg, 12.);
+            let fg = if on { WHITE } else { t.fg };
+            s.glyph(glyph, b.at(8., 8., 17., 17.), fg);
+            s.text(b.at(6., 36., b.w - 10., 25.), label, fg, 12.);
         }
     }
     fn sound_scene(&mut self, s: &mut Scene, t: &Theme, w: f64) {

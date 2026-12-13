@@ -212,6 +212,9 @@ impl Bar {
             None
         };
         let panel = self.menu.child.get_or_insert_with(Panel::child);
+        if !self.demo {
+            panel.material(self.config.light, self.config.transparent);
+        }
         panel.set(frame);
         self.menu.paint_child(&Theme::new(self.config.light));
         if !self.demo {
@@ -348,7 +351,7 @@ fn paint(
 ) {
     let full = r(0., 0., frame.w, frame.h);
     let light = t.fg != WHITE;
-    s.fill(full, if light { 0xf6f8fa } else { 0x27343c });
+    s.background(full, if light { 0xf6f8fa } else { 0x27343c }, 0.87);
     for (i, b) in bounds(rows, frame).into_iter().enumerate() {
         let row = &rows[i];
         if row.name.is_empty() {

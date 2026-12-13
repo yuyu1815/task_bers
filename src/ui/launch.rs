@@ -327,7 +327,7 @@ impl Bar {
         let panel = if light { 0xe8eef2 } else { 0x233039 };
         let hover = if light { 0xd3dce2 } else { 0x425059 };
         let tile = if light { 0xf9fbfc } else { 0x3a464e };
-        s.fill(r(0., 0., w, h), panel);
+        s.background(r(0., 0., w, h), panel, 0.74);
         if self.launcher.alphabet {
             let height = ((h - 30.) / 10.).min(55.).floor();
             for (i, c) in HEADINGS.chars().enumerate() {
@@ -508,7 +508,7 @@ impl Bar {
         let home = self.home_search();
         let compact = self.search_box().is_none();
         let bottom = if compact { h - 40. } else { h };
-        s.fill(r(0., 0., w, h), body);
+        s.background(r(0., 0., w, h), body, 0.80);
         s.fill(r(0., 0., w, 54.), header);
         let mut x = 14.;
         for c in [

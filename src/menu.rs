@@ -413,6 +413,7 @@ impl Bar {
             ("小さいボタンを使う", Small, c.small),
             ("時計に秒を表示", Seconds, c.seconds),
             ("ライトテーマ", Light, c.light),
+            ("透明効果", Transparent, c.transparent),
             ("タスク バーを自動的に隠す", Auto, c.auto_hide),
             ("フルスクリーン時は隠す", Fullscreen, c.hide_fullscreen),
             ("タスク バーを固定する", Lock, c.locked),
@@ -444,6 +445,8 @@ impl Bar {
             Auto => &mut c.auto_hide,
             Fullscreen => &mut c.hide_fullscreen,
             Light => &mut c.light,
+            Transparent => &mut c.transparent,
+            Expand => &mut c.quick_expanded,
             Previews => &mut c.previews,
             Peek => &mut c.peek,
             Labels => &mut c.labels,
@@ -452,7 +455,11 @@ impl Bar {
             Lock => &mut c.locked,
         };
         *flag = !*flag;
-        self.save();
+        if self.fly == Fly::Actions {
+            self.refresh_actions()
+        } else {
+            self.save()
+        }
     }
     pub fn command(&mut self, command: Command) {
         use Command::*;

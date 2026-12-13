@@ -49,6 +49,7 @@ impl Theme {
 #[derive(Default)]
 pub struct Scene(Vec<Paint>);
 enum Paint {
+    Background(Rect, Color, f64),
     Fill(Rect, Color),
     Text(Rect, String, Color, f64, bool, bool),
     Image(Rect, Id),
@@ -61,9 +62,19 @@ pub fn color(c: Color) -> Id {
     }
 }
 pub fn font(size: f64, bold: bool) -> Id {
-    unsafe { msg_send![class!(NSFont),systemFontOfSize:size,weight:if bold {0.3f64}else{0.0f64}] }
+    unsafe {
+        msg_send![class!(NSFont),systemFontOfSize:size,weight:if bold {0.23f64}else{-0.12f64}]
+    }
 }
 impl Scene {
+    pub fn background(&mut self, a: Rect, c: Color, opacity: f64) {
+        let base = Paint::Background(a, c, opacity);
+        if matches!(self.0.first(), Some(Paint::Background(..))) {
+            self.0[0] = base
+        } else {
+            self.0.insert(0, base)
+        }
+    }
     pub fn fill(&mut self, a: Rect, c: Color) {
         self.0.push(Paint::Fill(a, c))
     }
@@ -289,6 +300,15 @@ impl Scene {
                     line(&pts)
                 }
             }
+            "sun" => {
+                for i in 0..8 {
+                    let t = i as f64 * std::f64::consts::FRAC_PI_4;
+                    let (u, v) = t.sin_cos();
+                    line(&[(10. + 7. * u, 10. + 7. * v), (10. + 10. * u, 10. + 10. * v)])
+                }
+                self.0
+                    .push(Paint::Circle(a.center(a.w * 0.45, a.h * 0.45), c, 1.3));
+            }
             "settings" => {
                 for i in 0..8 {
                     let t = i as f64 * std::f64::consts::FRAC_PI_4;
@@ -308,10 +328,20 @@ impl Scene {
             _ => {}
         }
     }
-    pub fn draw(&self) {
+    pub fn draw(&self, translucent: bool) {
         unsafe {
             for p in &self.0 {
                 match p {
+                    Paint::Background(a, c, opacity) => {
+                        let tint = color(*c);
+                        let brush: Id = if translucent {
+                            msg_send![&*tint,colorWithAlphaComponent:*opacity]
+                        } else {
+                            tint
+                        };
+                        let _: () = msg_send![&*brush, setFill];
+                        let _: () = msg_send![class!(NSBezierPath),fillRect:rect(*a)];
+                    }
                     Paint::Fill(a, c) => {
                         let _: () = msg_send![&*color(*c), setFill];
                         let _: () = msg_send![class!(NSBezierPath),fillRect:rect(*a)];

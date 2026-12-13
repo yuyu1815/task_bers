@@ -73,3 +73,87 @@ mod tests {
         );
     }
 }
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Level {
+    #[default]
+    Days,
+    Months,
+    Years,
+}
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Calendar {
+    pub offset: i32,
+    pub level: Level,
+    pub selection: Option<(i32, i32, i32)>,
+}
+impl Calendar {
+    pub fn page(&mut self, n: i32) {
+        let stride = match self.level {
+            Level::Days => 1,
+            Level::Months => 12,
+            Level::Years => 120,
+        };
+        self.offset = (self.offset + n * stride).clamp(-1200, 1200);
+    }
+    pub fn zoom_out(&mut self) {
+        self.level = match self.level {
+            Level::Days => Level::Months,
+            _ => Level::Years,
+        };
+    }
+    pub fn pick(&mut self, now: Date, year: i32, month: i32, day: i32) {
+        self.offset = ((year - now.year) * 12 + month - now.month).clamp(-1200, 1200);
+        self.level = match self.level {
+            Level::Years => Level::Months,
+            Level::Months => Level::Days,
+            Level::Days => {
+                self.selection = Some((year, month, day.clamp(1, days(year, month))));
+                Level::Days
+            }
+        };
+    }
+    pub fn day_at(self, now: Date, index: i32) -> (i32, i32, i32) {
+        let (y, m) = now.month(self.offset);
+        let d = index - first(y, m) + 1;
+        if d < 1 {
+            let (year, month) = now.month(self.offset - 1);
+            (year, month, days(year, month) + d)
+        } else if d > days(y, m) {
+            let (year, month) = now.month(self.offset + 1);
+            (year, month, d - days(y, m))
+        } else {
+            (y, m, d)
+        }
+    }
+}
+pub fn weekday(year: i32, month: i32, day: i32) -> &'static str {
+    ["日", "月", "火", "水", "木", "金", "土"]
+        [(first(year, month) + day - 1).rem_euclid(7) as usize]
+}
+#[test]
+fn calendar_selection_and_zoom() {
+    let now = Date {
+        year: 2024,
+        month: 2,
+        day: 29,
+        ..Default::default()
+    };
+    let mut c = Calendar::default();
+    assert_eq!(c.day_at(now, 0), (2024, 1, 28));
+    assert_eq!(c.day_at(now, 33), (2024, 3, 1));
+    assert_eq!(weekday(2024, 2, 29), "木");
+    c.zoom_out();
+    c.page(1);
+    assert_eq!(now.month(c.offset), (2025, 2));
+    c.zoom_out();
+    c.page(-1);
+    assert_eq!(now.month(c.offset), (2015, 2));
+    c.pick(now, 2026, 1, 1);
+    assert_eq!(c.level, Level::Months);
+    c.pick(now, 2026, 12, 1);
+    assert_eq!(c.level, Level::Days);
+    c.pick(now, 2026, 12, 13);
+    assert_eq!(c.selection, Some((2026, 12, 13)));
+    assert_eq!(c.day_at(now, 41), (2027, 1, 9));
+}

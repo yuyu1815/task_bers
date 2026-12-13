@@ -51,6 +51,8 @@ pub enum Hit {
     Tiles(i32),
     Month(i32),
     Today,
+    ZoomOut,
+    PickDate(i32, i32, i32),
     Toggle(OptionKey),
     Url(&'static str),
     Volume,
@@ -77,6 +79,8 @@ pub enum OptionKey {
     Auto,
     Fullscreen,
     Light,
+    Transparent,
+    Expand,
     Previews,
     Peek,
     Labels,
@@ -119,7 +123,7 @@ pub struct Bar {
     pub results: Vec<App>,
     pub selected: usize,
     pub offset: usize,
-    pub month: i32,
+    pub calendar: tenbar::calendar::Calendar,
     pub launcher: Launcher,
     pub menu_commands: Vec<Command>,
     pub menu: crate::menu::Menu,
@@ -210,7 +214,7 @@ impl Bar {
             results: vec![],
             selected: 0,
             offset: 0,
-            month: 0,
+            calendar: Default::default(),
             launcher: Launcher::default(),
             menu_commands: vec![],
             menu: Default::default(),
@@ -267,6 +271,8 @@ impl Bar {
             .unwrap_or(r(0., 0., 1024., 720.))
     }
     pub fn run(&mut self) {
+        self.bar
+            .material(self.config.light, self.config.transparent);
         self.timer = Some(self.bar.timer());
         let (full, counts) = windows::overview(self.active, self.config.display);
         self.full = self.config.hide_fullscreen && full;
@@ -288,6 +294,10 @@ impl Bar {
         self.cells = layout::items(&self.config, self.bar.frame, self.apps.len());
     }
     fn layout(&mut self) {
+        if !self.demo {
+            self.bar
+                .material(self.config.light, self.config.transparent)
+        }
         self.bar.fullscreen_strip(self.hidden && self.full);
         self.bar
             .set(layout::frame(&self.config, self.screen, self.hidden));
@@ -301,6 +311,12 @@ impl Bar {
         self.full = false;
         self.check_permissions = Instant::now() - Duration::from_secs(3);
         self.layout();
+        self.persist();
+    }
+    pub fn persist(&mut self) {
+        if self.demo {
+            return;
+        }
         if let Err(e) = self.config.save(&self.file) {
             self.message(&format!("設定を保存できませんでした • {e}"));
         }
@@ -358,6 +374,16 @@ impl Bar {
         self.hover_done = true;
         self.left = Instant::now();
     }
+    pub fn refresh_actions(&mut self) {
+        self.layout();
+        self.position(396., self.screen.h);
+        if !self.demo {
+            self.pop
+                .material(self.config.light, self.config.transparent)
+        }
+        self.draw_popup();
+        self.persist()
+    }
     fn position(&mut self, w: f64, h: f64) {
         let b = self.bar.frame;
         let v = self.config.edge.vertical();
@@ -392,7 +418,7 @@ impl Bar {
         self.hover_done = true;
         self.offset = 0;
         self.selected = 0;
-        self.month = 0;
+        self.calendar = Default::default();
 
         self.opened = Instant::now();
         let (w, h) = match fly {
@@ -410,14 +436,14 @@ impl Bar {
                 )
             }
             Fly::Jump => self.menu.size(self.screen.h),
-            Fly::Calendar => (354., 432.),
+            Fly::Calendar => (360., 456.),
             Fly::Actions => {
                 if !self.demo {
                     self.login = mac::login_status();
                     self.capture = windows::screen_access();
                     self.ax = windows::trusted();
                 }
-                (366., 486.)
+                (396., self.screen.h)
             }
             Fly::Sound => {
                 if !self.demo {
@@ -441,6 +467,12 @@ impl Bar {
                 (332., 74. + (self.results.len().clamp(1, 10) as f64) * 42.)
             }
         };
+        if !self.demo {
+            self.pop.material(
+                self.config.light,
+                self.config.transparent && fly != Fly::Tip,
+            );
+        }
         self.position(w, h);
         if self.fly == Fly::View {
             self.request_previews()
@@ -450,6 +482,15 @@ impl Bar {
         if !self.demo {
             let editing = matches!(fly, Fly::Start | Fly::Search);
             self.pop.show(focus && !editing);
+            if fly != Fly::Tip {
+                let (edge, distance) = match fly {
+                    Fly::Actions => (Edge::Right, 26.),
+                    Fly::Start | Fly::Search => (self.config.edge, 22.),
+                    Fly::View => (self.config.edge, 0.),
+                    _ => (self.config.edge, 7.),
+                };
+                self.pop.animate(edge, distance);
+            }
             if editing {
                 self.show_editor(true)
             }
@@ -716,13 +757,16 @@ impl Bar {
             Item::App(i) => self.apps.get(i).map_or("", |a| a.name.as_str()),
             Item::Clock => {
                 self.tip = format!(
-                    "{}年{}月{}日",
-                    self.time.year, self.time.month, self.time.day
+                    "{}年{}月{}日  {}曜日",
+                    self.time.year,
+                    self.time.month,
+                    self.time.day,
+                    tenbar::calendar::weekday(self.time.year, self.time.month, self.time.day)
                 );
                 self.open(Fly::Tip, item, false);
                 return;
             }
-            Item::Actions => "クイック設定",
+            Item::Actions => "アクション センター",
             Item::Desktop => "デスクトップの表示",
             Item::Tray => "隠れているインジケーターを表示します",
             Item::Network => self.network.description(),
@@ -926,6 +970,8 @@ impl Bar {
         }
         if self.check_permissions.elapsed().as_secs() >= 3 {
             self.check_permissions = now;
+            self.bar
+                .material(self.config.light, self.config.transparent);
             let screen = Self::screen(&self.config);
             let (full, counts) = windows::overview(self.active, self.config.display);
             let full = self.config.hide_fullscreen && full;
@@ -1065,6 +1111,9 @@ impl Bar {
             return;
         }
         match code {
+            123 | 126 if self.fly == Fly::Calendar => self.action(Hit::Month(-1), false),
+            124 | 125 if self.fly == Fly::Calendar => self.action(Hit::Month(1), false),
+            36 | 76 if self.fly == Fly::Calendar => self.action(Hit::Today, false),
             53 if self.fly == Fly::Search && self.launcher.from_start => {
                 self.dismiss();
                 self.start()
@@ -1183,11 +1232,19 @@ impl Bar {
             }
             Hit::Page(n) => self.scroll(n * self.rows() as i32),
             Hit::Month(n) => {
-                self.month = (self.month + n).clamp(-1200, 1200);
+                self.calendar.page(n);
+                self.draw_popup()
+            }
+            Hit::ZoomOut => {
+                self.calendar.zoom_out();
+                self.draw_popup()
+            }
+            Hit::PickDate(year, month, day) => {
+                self.calendar.pick(self.time, year, month, day);
                 self.draw_popup()
             }
             Hit::Today => {
-                self.month = 0;
+                self.calendar = Default::default();
                 self.draw_popup()
             }
             Hit::Toggle(k) => self.option(k),
@@ -1563,6 +1620,19 @@ pub fn snapshots() {
         bar.dismiss();
         bar.open(fly, item, false);
         bar.pop.snapshot(&format!("target/shots/{name}.png"));
+        if fly == Fly::Calendar {
+            bar.action(Hit::PickDate(2026, 12, 15), false);
+            bar.pop.snapshot("target/shots/selected.png");
+            bar.action(Hit::ZoomOut, false);
+            bar.pop.snapshot("target/shots/months.png");
+            bar.action(Hit::ZoomOut, false);
+            bar.pop.snapshot("target/shots/years.png");
+        }
+        if fly == Fly::Actions {
+            bar.action(Hit::Toggle(OptionKey::Expand), false);
+            bar.pop.snapshot("target/shots/collapsed.png");
+            bar.action(Hit::Toggle(OptionKey::Expand), false);
+        }
         if fly == Fly::Start {
             bar.action(Hit::Rail, false);
             bar.pop.snapshot("target/shots/rail.png");
@@ -1603,6 +1673,59 @@ pub fn snapshots() {
     bar.pop.set(r(0., 0., 1000., 182.));
     bar.pop.update(scene);
     bar.pop.snapshot("target/shots/map.png");
+    panel_checks(&mut bar);
+}
+
+/// Off-screen AppKit integration, including animation selectors and reflow
+/// of the native material when switching orientation or compact search.
+fn panel_checks(bar: &mut Bar) {
+    bar.dismiss();
+    for (n, (edge, light, enabled)) in [
+        (Edge::Top, false, true),
+        (Edge::Right, true, true),
+        (Edge::Bottom, false, false),
+        (Edge::Left, false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bar.config.edge = edge;
+        bar.config.light = light;
+        bar.config.search = tenbar::model::Search::Icon;
+        bar.bar.material(light, enabled);
+        bar.pop.material(light, enabled);
+        bar.layout();
+        bar.bar.snapshot(&format!("target/shots/test-edge-{n}.png"));
+        bar.start();
+        assert_eq!(bar.fly, Fly::Start);
+        bar.pop.animate(edge, 22.);
+        bar.pop
+            .snapshot(&format!("target/shots/test-start-{n}.png"));
+        bar.type_search("電卓".into());
+        assert_eq!(bar.fly, Fly::Search);
+        assert!(
+            bar.hits
+                .iter()
+                .any(|(hit, _)| matches!(hit,Hit::Launch(p) if p.ends_with("/Calculator.app")))
+        );
+        bar.pop
+            .snapshot(&format!("target/shots/test-search-{n}.png"));
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::Start);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::None);
+        bar.settings_menu();
+        bar.keyboard(125);
+        bar.keyboard(125);
+        bar.keyboard(124);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::Jump);
+        bar.keyboard(53);
+        assert_eq!(bar.fly, Fly::None);
+    }
+    println!(
+        "Verified all four edges, materials, menu hierarchy, focus order, search and escape paths"
+    );
 }
 
 /// Integration check of the real capture path. Only the temporary TenBar
