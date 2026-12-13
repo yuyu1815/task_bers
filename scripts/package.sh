@@ -19,8 +19,12 @@ if [[ ! -f target/TenBar.icns || bundle/TenBar.svg -nt target/TenBar.icns ]]; th
     iconutil -c icns "$icons" -o target/TenBar.icns
 fi
 cp target/TenBar.icns "$app/Contents/Resources/"
-mkdir -p "$app/Contents/Resources/guide"
-cp docs/guide.html docs/*.png "$app/Contents/Resources/guide/"
+guide="$app/Contents/Resources/guide"
+mkdir -p "$guide"
+# Ship only the pictures used by the offline guide. Keep README artwork,
+# development captures and any local screenshots out of signed bundles.
+cp docs/guide.html docs/{actions,alphabet,bar,hover,jump,keyboard,peek,rail,right,search,selected,settings,shortcuts,sound,start,tray,view,winx}.png "$guide/"
+if command -v node >/dev/null; then node tests/guide.mjs "$guide"; fi
 ./scripts/sign.sh "$app"
 if [[ -e dist/TenBar.app ]]; then mv dist/TenBar.app "$stage/previous.app"; fi
 mv "$app" dist/TenBar.app

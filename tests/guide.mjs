@@ -1,9 +1,10 @@
 // Check the same navigation script that ships with the app. Requires only Node.
 import {readFileSync, existsSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 
-const base = new URL('../docs/',import.meta.url);
+const base = process.argv[2] ? pathToFileURL(process.argv[2]+'/') : new URL('../docs/',import.meta.url);
 const html = readFileSync(new URL('guide.html',base),'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const elements = new Map();
