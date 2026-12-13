@@ -16,9 +16,9 @@ header{justify-content:space-between;margin-bottom:20px}
 .mark i{background:#0877cc}
 h1{font-size:16px;letter-spacing:.4px;margin:0 0 0 10px;font-weight:550;color:#435a70}
 .demo{font-size:12px;letter-spacing:.5px;color:var(--muted)}
-nav{gap:0;overflow:auto;background:#fff;border-bottom:1px solid #dbe5ee}
+nav{gap:0;justify-content:space-between;overflow:auto;scrollbar-width:thin;background:#fff;border-bottom:1px solid #dbe5ee}
 button{cursor:pointer;font:inherit;color:inherit;background:none;border:0}
-nav button{padding:16px 18px 13px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--muted);font-weight:550}
+nav button{padding:16px 14px 13px;white-space:nowrap;border-bottom:3px solid transparent;color:var(--muted);font-weight:550}
 nav button[aria-selected=true]{color:var(--blue);border-color:var(--blue)}
 nav button:hover,.next:hover{background:#eff6fd}
 nav small{margin-right:10px;color:#7595af;font-variant-numeric:tabular-nums}
@@ -34,7 +34,7 @@ nav small{margin-right:10px;color:#7595af;font-variant-numeric:tabular-nums}
 .page{color:#0068b3;font-weight:650;font-size:12px;letter-spacing:1px}
 h2{font-size:clamp(23px,2.4vw,32px);letter-spacing:-1px;line-height:1.38;margin:12px 0 16px}
 .keys{flex-wrap:wrap;gap:7px;color:var(--muted);font-size:14px;margin:0 0 18px}
-kbd{background:#f5f8fa;border:1px solid #b8c8d7;border-bottom-width:3px;border-radius:6px;font:600 15px/1.4 inherit;padding:4px 12px;color:var(--ink)}
+kbd{background:#f5f8fa;border:1px solid #b8c8d7;border-bottom-width:3px;border-radius:6px;font-family:inherit;font-weight:600;line-height:1.4;padding:4px 12px;color:var(--ink)}
 ol{list-style:none;padding:0;margin:0;counter-reset:step}
 li{display:flex;align-items:flex-start;column-gap:12px;margin:11px 0;font-size:15px;line-height:1.72}
 li:before{content:counter(step);counter-increment:step;background:#e9f3ff;color:#006abb;flex:none;font-weight:650;text-align:center;width:25px;height:25px;line-height:25px;border-radius:50%;font-size:13px}
@@ -62,7 +62,7 @@ main{padding:16px 12px}.demo{display:none}.stage{grid-template-columns:1fr}.scre
  <section class="explain" aria-live="polite"><div class="page" id="page"></div><h2></h2><div class="keys"></div><ol></ol><p class="note"></p><div class="actions"><button id="back">← 前へ</button><button class="next" id="next"></button></div></section>
 </div>
 <div class="bar"><img src="bar.png" alt="左からスタート、検索、タスクビュー、アプリ。右端に時計、吹き出し、デスクトップ表示。"></div>
-<div class="legend"><i></i> 黄色い枠が操作する場所です。下のバーや上の項目をクリックして切り替えられます。</div>
+<div class="legend"><i></i> 黄色い枠が操作する場所です。見本のバーや上の項目をクリックして切り替えられます。</div>
 <footer><span>TenBar　｜　macOS 14 以降</span><span>設定を開くには、バーの何もない場所を右クリック</span></footer>
 </main>
 <script>
@@ -87,7 +87,7 @@ const pages=[
 '強制終了すると未保存の変更が失われます。確認画面のアプリ名を必ず確認してください。'],
 ['配置・保存','バーを好きな辺に置く','actions',[34,83,32,15],['バーの空白を右クリック','→','画面上の位置'],
 ['上下左右から設置場所を選びます。ディスプレイも変更できます。','「タスク バーを固定する」を外すと、空白をつかんで画面端にドラッグできます。','自動非表示をオンにすると、ポインターを端に戻したときだけ現れます。'],
-'ログイン時の自動起動は別の設定です。旧 Taskbar との重なりを避けるため、両方を同時に起動しないでください。'],
+'フルスクリーン時は標準でバーが隠れます。ログイン時の自動起動は吹き出しから設定できます。以前のバーと同時に起動すると重なります。'],
 ['時計・右端','時計とデスクトップを使う','calendar',[5,25,90,11],['時計','→','カレンダー'],
 ['日付か時計を押すとカレンダーが開きます。矢印で月を切り替えます。','今日の日付に戻るには上部の日付をクリックします。','バーのいちばん右の細い帯をクリックするとデスクトップが見えます。もう一度で元に戻ります。'],
 '右クリック → プレビュー →「端に合わせてデスクトップを表示」で、一時表示をオンにできます。'],

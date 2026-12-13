@@ -11,6 +11,10 @@ use tenbar::{
 
 impl Bar {
     pub fn draw_bar(&mut self) {
+        let scene = self.bar_scene();
+        self.bar.update(scene);
+    }
+    fn bar_scene(&mut self) -> Scene {
         use Item::*;
         let mut s = Scene::default();
         let t = Theme::new(self.config.light);
@@ -18,6 +22,9 @@ impl Bar {
         let frame = self.bar.frame;
         let full = r(0., 0., frame.w, frame.h);
         s.fill(full, t.bg);
+        if self.hidden {
+            return s;
+        }
         let small = self.config.small;
         for (item, b) in self.cells.clone() {
             let over = self.hover == Some(item);
@@ -124,7 +131,45 @@ impl Bar {
                 }
             }
         }
-        self.bar.update(s)
+        s
+    }
+    pub fn guide_scene(&mut self) -> Scene {
+        let mut s = self.bar_scene();
+        let width = self.bar.frame.w;
+        let blue = 0x006aba;
+        s.fill(r(0., 40., width, 142.), 0xf3f7fc);
+        for (x, start, heading, first, second) in [
+            (
+                24.,
+                24.,
+                "スタート",
+                "⊞  または  ⌘ を単押し",
+                "Ctrl ＋ Esc でも開閉",
+            ),
+            (
+                405.,
+                371.,
+                "アプリ",
+                "カーソルを合わせてプレビュー",
+                "右クリックでピン留め・終了",
+            ),
+            (
+                width - 30.,
+                width - 278.,
+                "クイック設定",
+                "右端の吹き出しをクリック",
+                "アクセス許可・操作ガイド",
+            ),
+        ] {
+            s.border(r(x - 22., 0., 44., 40.), 0xf6c245, 2.);
+            s.fill(r(x - 1., 40., 2., 24.), blue);
+            s.fill(r(start.min(x) - 1., 62., (start - x).abs() + 2., 2.), blue);
+            s.fill(r(start - 3., 60., 7., 7.), blue);
+            s.heading(r(start, 75., 286., 30.), heading, blue, 20.);
+            s.text(r(start, 109., 286., 27.), first, 0x12283f, 17.);
+            s.text(r(start, 138., 286., 27.), second, 0x425872, 16.);
+        }
+        s
     }
     fn hit(&mut self, hit: Hit, b: Rect) -> bool {
         let on = self.hot.as_ref() == Some(&hit);

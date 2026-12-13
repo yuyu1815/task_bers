@@ -284,6 +284,7 @@ impl Bar {
             ("時計に秒を表示", Seconds, c.seconds),
             ("ライトテーマ", Light, c.light),
             ("タスク バーを自動的に隠す", Auto, c.auto_hide),
+            ("フルスクリーン時は隠す", Fullscreen, c.hide_fullscreen),
             ("タスク バーを固定する", Lock, c.locked),
         ] {
             rows.push(self.row(s, Command::Action(Hit::Toggle(k)), on));
@@ -309,6 +310,7 @@ impl Bar {
         let flag = match k {
             Small => &mut c.small,
             Auto => &mut c.auto_hide,
+            Fullscreen => &mut c.hide_fullscreen,
             Light => &mut c.light,
             Previews => &mut c.previews,
             Peek => &mut c.peek,

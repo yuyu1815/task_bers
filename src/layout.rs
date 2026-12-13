@@ -53,13 +53,12 @@ pub fn thickness(c: &Config) -> f64 {
 }
 /// Screen coordinates here are AppKit's (bottom-left), item coordinates are flipped.
 pub fn frame(c: &Config, s: Rect, hidden: bool) -> Rect {
-    let t = thickness(c);
-    let d = if hidden { 2. } else { t };
+    let t = if hidden { 2. } else { thickness(c) };
     match c.edge {
-        Edge::Bottom => r(s.x, s.y + d - t, s.w, t),
-        Edge::Top => r(s.x, s.y + s.h - d, s.w, t),
-        Edge::Right => r(s.x + s.w - d, s.y, t, s.h),
-        Edge::Left => r(s.x + d - t, s.y, t, s.h),
+        Edge::Bottom => r(s.x, s.y, s.w, t),
+        Edge::Top => r(s.x, s.y + s.h - t, s.w, t),
+        Edge::Right => r(s.x + s.w - t, s.y, t, s.h),
+        Edge::Left => r(s.x, s.y, t, s.h),
     }
 }
 pub fn popup(
@@ -255,4 +254,23 @@ mod boundaries {
         assert!(slots.iter().any(|(i, _)| *i == Item::Overflow));
         assert!(!items(&c, bar, 2).iter().any(|(i, _)| *i == Item::Overflow));
     }
+}
+
+/// Compare raw Quartz bounds in points. A maximized window that leaves a
+/// menu bar visible must not be treated as a full-screen presentation.
+pub fn covers_display(win: Rect, screen: Rect) -> bool {
+    screen.w > 0.
+        && screen.h > 0.
+        && win.x <= screen.x + 1.
+        && win.y <= screen.y + 1.
+        && win.x + win.w >= screen.x + screen.w - 1.
+        && win.y + win.h >= screen.y + screen.h - 1.
+}
+#[test]
+fn fullscreen_only_for_the_covered_display() {
+    let main = r(0., 0., 2560., 1440.);
+    assert!(covers_display(main, main));
+    assert!(!covers_display(r(0., 30., 2560., 1410.), main));
+    assert!(!covers_display(r(-2560., 0., 2560., 1440.), main));
+    assert!(!covers_display(main, Rect::default()));
 }

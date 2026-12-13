@@ -275,3 +275,44 @@ pub fn request_access() {
         AXIsProcessTrustedWithOptions(&opts);
     }
 }
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayBounds(id: u32) -> objc2_foundation::NSRect;
+    fn CGDisplayIsActive(id: u32) -> u32;
+}
+pub fn fullscreen(pid: i32, display: u32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    unsafe {
+        let id = if display == 0 || CGDisplayIsActive(display) == 0 {
+            CGMainDisplayID()
+        } else {
+            display
+        };
+        let screen = crate::mac::bounds(CGDisplayBounds(id));
+        let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) else {
+            return false;
+        };
+        array(&wins).iter().any(|w| {
+            if number(w, "kCGWindowOwnerPID") as i32 != pid
+                || number(w, "kCGWindowLayer") != 0.
+                || number(w, "kCGWindowAlpha") <= 0.
+            {
+                return false;
+            }
+            let Some(b) = get(w, "kCGWindowBounds") else {
+                return false;
+            };
+            let a = tenbar::layout::r(
+                number(&b, "X"),
+                number(&b, "Y"),
+                number(&b, "Width"),
+                number(&b, "Height"),
+            );
+            tenbar::layout::covers_display(a, screen)
+        })
+    }
+}

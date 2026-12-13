@@ -235,7 +235,14 @@ impl Panel {
             text.to_string()
         }
     }
+    pub fn fullscreen_strip(&self, transparent: bool) {
+        unsafe {
+            let _: () = msg_send![&*self.win,setAlphaValue:if transparent {0.0f64}else{1.0f64}];
+            let _: () = msg_send![&*self.win,setIgnoresMouseEvents:transparent];
+        }
+    }
     pub fn hide(&self) {
+        self.view.ivars().scene.replace(Scene::default());
         unsafe {
             let _: () = msg_send![&*self.win,orderOut:std::ptr::null::<AnyObject>()];
         }

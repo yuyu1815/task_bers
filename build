@@ -15,12 +15,17 @@ fi
 trap 'rm -f .work/build.lock' EXIT
 export CARGO_TARGET_DIR="$PWD/target"
 export MACOSX_DEPLOYMENT_TARGET=14.0
+# Make release panic locations portable without overriding user flags.
+if [[ $mode != check && -z ${CARGO_ENCODED_RUSTFLAGS+x} && -z ${RUSTFLAGS+x} ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$PWD=."$'\x1f'"--remap-path-prefix=$HOME=~"
+fi
 if [[ $mode == clean ]]; then clean_local; exit; fi
 check_space
 run_cargo() {
     if [[ $mode == check ]]; then
         cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked &&
-        cargo run --locked -- --snapshots
+        cargo run --locked -- --snapshots &&
+        { if command -v node >/dev/null; then node tests/guide.mjs; fi; }
     else
         cargo build --release --locked
     fi

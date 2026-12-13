@@ -64,6 +64,7 @@ pub enum Hit {
 pub enum OptionKey {
     Small,
     Auto,
+    Fullscreen,
     Light,
     Previews,
     Peek,
@@ -124,6 +125,7 @@ pub struct Bar {
     peeking: bool,
     minimized: Vec<windows::Ax>,
     pub hidden: bool,
+    full: bool,
     over_since: Instant,
     left: Instant,
     refreshed: Instant,
@@ -212,6 +214,7 @@ impl Bar {
             peeking: false,
             minimized: vec![],
             hidden: false,
+            full: false,
             over_since: now,
             left: now,
             refreshed: now,
@@ -239,6 +242,8 @@ impl Bar {
     }
     pub fn run(&mut self) {
         self.timer = Some(self.bar.timer());
+        self.full =
+            self.config.hide_fullscreen && windows::fullscreen(self.active, self.config.display);
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(self.config.win_combos);
         self.draw_bar();
@@ -255,6 +260,7 @@ impl Bar {
         self.cells = layout::items(&self.config, self.bar.frame, self.apps.len());
     }
     fn layout(&mut self) {
+        self.bar.fullscreen_strip(self.hidden && self.full);
         self.bar
             .set(layout::frame(&self.config, self.screen, self.hidden));
         self.regroup();
@@ -264,6 +270,8 @@ impl Bar {
         self.dismiss();
         self.hidden = false;
         self.screen = Self::screen(&self.config);
+        self.full = false;
+        self.check_permissions = Instant::now() - Duration::from_secs(3);
         self.layout();
         if let Err(e) = self.config.save(&self.file) {
             self.message(&format!("設定を保存できませんでした • {e}"));
@@ -292,6 +300,11 @@ impl Bar {
     pub fn dismiss(&mut self) {
         if self.fly != Fly::None {
             self.pop.hide();
+            if self.icons.len() > 48 {
+                self.icons.retain(|p, _| {
+                    self.apps.iter().any(|app| app.path == *p) || self.config.tiles.contains(p)
+                });
+            }
             self.fly = Fly::None;
             self.anchor = None;
             self.hot = None;
@@ -645,7 +658,7 @@ impl Bar {
             return;
         }
         if !self.hidden
-            && self.config.auto_hide
+            && (self.config.auto_hide || self.full)
             && self.fly == Fly::None
             && self.down.is_none()
             && self.left.elapsed().as_millis() > 850
@@ -747,6 +760,9 @@ impl Bar {
                 || self.time.minute != time.minute
                 || (self.config.seconds && time.second != self.time.second);
             self.time = time;
+            if front != self.active {
+                self.check_permissions = now - Duration::from_secs(3)
+            }
             self.active = front;
             if changed && self.down.is_none() {
                 self.regroup();
@@ -773,6 +789,15 @@ impl Bar {
         if self.check_permissions.elapsed().as_secs() >= 3 {
             self.check_permissions = now;
             let screen = Self::screen(&self.config);
+            let full = self.config.hide_fullscreen
+                && windows::fullscreen(self.active, self.config.display);
+            if full != self.full {
+                self.full = full;
+                if !full && !self.config.auto_hide {
+                    self.hidden = false
+                }
+                self.layout();
+            }
             if screen != self.screen {
                 self.dismiss();
                 self.screen = screen;
@@ -1296,6 +1321,14 @@ pub fn snapshots() {
     bar.config.light = true;
     bar.layout();
     bar.bar.snapshot("target/shots/left.png");
+    bar.config.edge = Edge::Bottom;
+    bar.config.light = false;
+    bar.screen.w = 1000.;
+    bar.layout();
+    let scene = bar.guide_scene();
+    bar.pop.set(r(0., 0., 1000., 182.));
+    bar.pop.update(scene);
+    bar.pop.snapshot("target/shots/map.png");
 }
 
 /// Integration check of the real capture path. Only the temporary TenBar
