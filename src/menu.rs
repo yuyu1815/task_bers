@@ -14,7 +14,7 @@ pub const WIFI_URL: &str = "x-apple.systempreferences:com.apple.wifi-settings-ex
 pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 pub const SYSTEM_URL: &str = "x-apple.systempreferences:";
-const INPUT_URL: &str =
+pub const INPUT_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
 
 #[derive(Clone)]
@@ -62,8 +62,14 @@ impl Bar {
         self.bar.menu(rows, point)
     }
     pub fn app_menu(&mut self, a: App, win: Option<Window>) {
-        let point = mac::mouse();
         self.prepare();
+        let anchor = self
+            .apps
+            .iter()
+            .position(|item| item.path == a.path)
+            .map(Item::App)
+            .unwrap_or(Item::Start);
+        self.jump_app = Some(a.clone());
         let path = &a.path;
         let pinned = self.config.pins.contains(path);
         let tile = self.config.tiles.contains(path);
@@ -96,11 +102,14 @@ impl Bar {
         ];
         if a.running() {
             rows.push(Row::sep());
-            let wins = if let Some(w) = win {
+            let wins = if self.demo {
+                vec![]
+            } else if let Some(w) = win {
                 vec![w]
             } else {
                 windows::list(a.pid)
             };
+            let mut groups = Vec::new();
             for (idx, w) in wins.into_iter().enumerate() {
                 if let Some(ax) = w.ax {
                     let title = if w.title.is_empty() {
@@ -123,8 +132,14 @@ impl Bar {
                         Row::sep(),
                         self.row("ウィンドウを閉じる", Command::Window(ax, 3), false),
                     ];
-                    rows.push(Row::group(&title, sub));
+                    groups.push(Row::group(&title, sub));
                 }
+            }
+            if groups.len() == 1 {
+                let sub = groups.pop().unwrap().sub;
+                rows.extend(sub.into_iter().skip(1).filter(|row| !row.name.is_empty()));
+            } else if !groups.is_empty() {
+                rows.push(Row::group("ウィンドウを選択", groups));
             }
             rows.push(self.row(
                 if a.hidden {
@@ -141,7 +156,8 @@ impl Bar {
                 rows.push(self.row("強制終了…", Command::Terminate(a, true), false));
             }
         }
-        self.bar.menu(&rows, point)
+        self.jump = rows;
+        self.open(Fly::Jump, anchor, true)
     }
     pub fn start_menu(&mut self) {
         self.prepare();
@@ -232,7 +248,7 @@ impl Bar {
                 false,
             ))
         }
-        inputs.push(self.action_row("入力監視を開く…", Hit::Url(INPUT_URL)));
+        inputs.push(self.action_row("入力監視を開く…", Hit::Input));
         let mut preview = vec![
             self.row(
                 "ウィンドウのプレビュー",

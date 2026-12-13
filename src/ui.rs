@@ -32,6 +32,7 @@ pub enum Fly {
     View,
     Tray,
     Navigate,
+    Jump,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -40,6 +41,8 @@ pub enum Hit {
     Close(usize),
     Settings,
     Power,
+    Menu(usize),
+    Input,
     Page(i32),
     Tiles(i32),
     Month(i32),
@@ -106,6 +109,8 @@ pub struct Bar {
     pub month: i32,
     pub tile_page: usize,
     pub menu_commands: Vec<Command>,
+    pub jump: Vec<crate::panel::OptionRow>,
+    pub jump_app: Option<App>,
     pub have_keys: bool,
     pub ax: bool,
     pub capture: bool,
@@ -125,6 +130,10 @@ pub struct Bar {
     last_mouse: (f64, f64),
     hover_done: bool,
     pub nav: usize,
+    timer: Option<Id>,
+    idle: bool,
+    workspace_dirty: bool,
+    last_scan: Instant,
 }
 impl Bar {
     pub fn new(file: PathBuf, demo: bool) -> Self {
@@ -186,6 +195,8 @@ impl Bar {
             month: 0,
             tile_page: 0,
             menu_commands: vec![],
+            jump: vec![],
+            jump_app: None,
             have_keys: false,
             ax: !demo && windows::trusted(),
             capture: !demo && windows::screen_access(),
@@ -205,6 +216,10 @@ impl Bar {
             last_mouse: (-1., -1.),
             hover_done: false,
             nav: 0,
+            timer: None,
+            idle: false,
+            workspace_dirty: false,
+            last_scan: now,
         }
     }
     fn screen(c: &Config) -> Rect {
@@ -217,6 +232,7 @@ impl Bar {
             .unwrap_or(r(0., 0., 1024., 720.))
     }
     pub fn run(&mut self) {
+        self.timer = Some(self.bar.timer());
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(self.config.win_combos);
         self.draw_bar();
@@ -299,7 +315,7 @@ impl Bar {
         );
         self.pop.set(panel);
     }
-    fn open(&mut self, fly: Fly, item: Item, focus: bool) {
+    pub fn open(&mut self, fly: Fly, item: Item, focus: bool) {
         if self.hidden {
             self.hidden = false;
             self.layout()
@@ -335,6 +351,14 @@ impl Bar {
                     if self.cards.len() > n { 210. } else { 178. },
                 )
             }
+            Fly::Jump => (
+                298.,
+                12. + self
+                    .jump
+                    .iter()
+                    .map(|r| if r.name.is_empty() { 9. } else { 38. })
+                    .sum::<f64>(),
+            ),
             Fly::Calendar => (354., 432.),
             Fly::Actions => {
                 self.login = mac::login_status();
@@ -557,6 +581,16 @@ impl Bar {
         let p = self.pop.frame;
         let inside = b.contains(x, y);
         let in_pop = self.fly != Fly::None && p.contains(x, y);
+        let idle = !inside && self.fly == Fly::None && self.down.is_none();
+        if (idle || self.idle != idle)
+            && let Some(timer) = &self.timer
+        {
+            unsafe {
+                let fire: Id = objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:if idle{0.46f64}else{0.04f64}];
+                let _: () = objc2::msg_send![&**timer,setFireDate:&*fire];
+            }
+        }
+        self.idle = idle;
         if inside || in_pop {
             self.left = now
         }
@@ -646,12 +680,20 @@ impl Bar {
         {
             self.dismiss()
         }
-        if self.refreshed.elapsed() >= Duration::from_millis(500) {
+        if self.workspace_dirty || self.refreshed.elapsed() >= Duration::from_millis(450) {
             self.refreshed = now;
-            let front = mac::front();
-            let apps = mac::running();
+            let scan = self.workspace_dirty || self.last_scan.elapsed().as_secs() >= 5;
+            let front = if scan { mac::front() } else { self.active };
+            let mut changed = false;
+            if scan && self.down.is_none() {
+                self.last_scan = now;
+                self.workspace_dirty = false;
+                let apps = mac::running();
+                changed = apps != self.running;
+                self.running = apps;
+            }
             let time = Date::now();
-            let changed = apps != self.running;
+
             let redraw = changed
                 || self.active != front
                 || self.time.minute != time.minute
@@ -659,7 +701,6 @@ impl Bar {
             self.time = time;
             self.active = front;
             if changed && self.down.is_none() {
-                self.running = apps;
                 self.regroup();
                 if self.fly == Fly::Preview
                     && self
@@ -728,6 +769,18 @@ impl Bar {
         self.draw_popup();
     }
     fn step(&mut self, reverse: bool) {
+        if self.fly == Fly::Jump {
+            let n = self.jump.len();
+            for _ in 0..n {
+                self.selected = (self.selected + if reverse { n - 1 } else { 1 }) % n;
+                if !self.jump[self.selected].name.is_empty() {
+                    break;
+                }
+            }
+            self.hot = Some(Hit::Menu(self.selected));
+            self.draw_popup();
+            return;
+        }
         let n = if self.fly == Fly::Preview {
             self.cards.len()
         } else {
@@ -754,7 +807,9 @@ impl Bar {
             123 | 126 => self.step(true),
             124 | 125 | 48 => self.step(false),
             36 | 76 => {
-                if self.fly == Fly::Preview {
+                if self.fly == Fly::Jump {
+                    self.action(Hit::Menu(self.selected), false)
+                } else if self.fly == Fly::Preview {
                     self.action(Hit::Card(self.selected), false)
                 } else if let Some(a) = self.results.get(self.selected) {
                     self.action(Hit::Launch(a.path.clone()), false)
@@ -853,7 +908,33 @@ impl Bar {
                 self.sound = sound::read();
                 self.draw_popup()
             }
+            Hit::Menu(index) => {
+                self.dismiss();
+                if let Some(row) = self.jump.get(index) {
+                    if !row.sub.is_empty() {
+                        self.bar.menu(&row.sub, mac::mouse())
+                    } else if let Some(cmd) = self.menu_commands.get(row.tag).cloned() {
+                        self.command(cmd)
+                    }
+                }
+                self.jump.clear();
+                self.jump_app = None;
+            }
+            Hit::Input => {
+                self.dismiss();
+                if self.config.win_key == WinKey::Off {
+                    self.config.win_key = WinKey::Both;
+                    self.save()
+                }
+                if !self.have_keys {
+                    keys::request_access();
+                }
+                mac::open_url(crate::menu::INPUT_URL);
+            }
             Hit::Access => {
+                if !self.ax {
+                    windows::request_access()
+                }
                 self.dismiss();
                 mac::open_url(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -1055,6 +1136,10 @@ impl Bar {
     }
     pub fn handle(&mut self, event: Event) {
         match event {
+            Event::Workspace => {
+                self.workspace_dirty = true;
+                self.tick()
+            }
             Event::Tick => self.tick(),
             Event::Key(k) => self.key(k),
             Event::Input(c) => self.keyboard(c),
@@ -1091,6 +1176,9 @@ pub fn snapshots() {
     for (i, app) in bar.apps.iter_mut().enumerate() {
         app.pid = if i == 0 || i == 2 { 100 + i as i32 } else { 0 }
     }
+    bar.catalog.retain(|a| {
+        a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
+    });
     bar.active = 100;
     bar.running = bar.apps.iter().filter(|a| a.running()).cloned().collect();
     bar.time = Date {
@@ -1130,9 +1218,69 @@ pub fn snapshots() {
         false,
     );
     bar.pop.snapshot("target/shots/preview.png");
+    bar.app_menu(bar.apps[0].clone(), None);
+    bar.pop.snapshot("target/shots/jump.png");
     bar.dismiss();
     bar.config.edge = Edge::Left;
     bar.config.light = true;
     bar.layout();
     bar.bar.snapshot("target/shots/left.png");
+}
+
+/// Integration check of the real capture path. Only the temporary TenBar
+/// calendar is selected. No desktop images or user windows are written.
+pub fn check_capture() -> Result<(), String> {
+    if !windows::screen_access() {
+        return Err("screen capture permission unavailable".into());
+    }
+    let mut state = Bar::new(PathBuf::new(), true);
+    state.open(Fly::Calendar, Item::Clock, false);
+    state.pop.show(false, false);
+    state.pop.test_level();
+    unsafe {
+        let runloop: Id = objc2::msg_send![objc2::class!(NSRunLoop), mainRunLoop];
+        let date: Id = objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:0.16f64];
+        let _: () = objc2::msg_send![&*runloop,runUntilDate:&*date];
+    }
+    let frame = state.pop.frame;
+    let id = state.pop.number();
+    let own = Window {
+        ax: None,
+        title: String::new(),
+        minimized: false,
+        id,
+        size: (frame.w, frame.h),
+    };
+    let (tx, rx) = mpsc::channel();
+    windows::capture(&[own], tx);
+    let start = Instant::now();
+    loop {
+        match rx.try_recv() {
+            Ok((n, img)) => {
+                assert_eq!(id, n);
+                let native = img.ns_image();
+                let size: objc2_foundation::NSSize = unsafe { objc2::msg_send![&*native, size] };
+                state.pop.hide();
+                if size.width < 2. || size.height < 2. {
+                    return Err("empty preview".into());
+                }
+                println!(
+                    "ScreenCaptureKit → NSImage: {:.0} × {:.0} in {} ms",
+                    size.width,
+                    size.height,
+                    start.elapsed().as_millis()
+                );
+                return Ok(());
+            }
+            Err(mpsc::TryRecvError::Disconnected) => return Err("no image returned".into()),
+            Err(_) if start.elapsed().as_secs() > 6 => return Err("capture timed out".into()),
+            _ => {}
+        }
+        unsafe {
+            let runloop: Id = objc2::msg_send![objc2::class!(NSRunLoop), mainRunLoop];
+            let date: Id =
+                objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:0.025f64];
+            let _: () = objc2::msg_send![&*runloop,runUntilDate:&*date];
+        }
+    }
 }

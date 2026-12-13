@@ -153,6 +153,57 @@ impl Bar {
             Fly::Preview => self.preview_scene(&mut s, &t, w, h),
             Fly::Actions => self.actions_scene(&mut s, &t, w, h),
             Fly::Sound => self.sound_scene(&mut s, &t, w),
+            Fly::Jump => {
+                let mut y = 6.;
+                for index in 0..self.jump.len() {
+                    let row = &self.jump[index];
+                    if row.name.is_empty() {
+                        s.fill(r(13., y + 4., w - 26., 1.), t.line);
+                        y += 9.;
+                        continue;
+                    }
+                    let name = row.name.clone();
+                    let sub = !row.sub.is_empty();
+                    let force = name == "強制終了…";
+                    let quit = name == "アプリを終了";
+                    let b = r(4., y, w - 8., 38.);
+                    let hot = self.hit(Hit::Menu(index), b);
+                    if hot {
+                        s.fill(b, if force { 0xc42b1c } else { t.hover })
+                    }
+                    let fg = if force {
+                        if hot {
+                            WHITE
+                        } else if self.config.light {
+                            0xae1515
+                        } else {
+                            0xff9990
+                        }
+                    } else {
+                        t.fg
+                    };
+                    if index == 0
+                        && let Some(a) = self.jump_app.clone()
+                    {
+                        s.image(b.at(9., 6., 26., 26.), self.icon(&a.path))
+                    } else if quit || force {
+                        s.glyph(
+                            if quit { "close" } else { "power" },
+                            b.at(14., 11., 16., 16.),
+                            fg,
+                        )
+                    } else if name.contains("ピン留め") {
+                        s.glyph("pin", b.at(14., 11., 16., 16.), fg)
+                    } else if index == 1 {
+                        s.glyph("view", b.at(14., 11., 16., 16.), fg)
+                    } else if sub {
+                        s.glyph("right", b.at(b.w - 26., 12., 14., 14.), fg)
+                    }
+                    s.text(b.at(44., 0., b.w - 60., 38.), name, fg, 13.);
+                    y += 38.;
+                }
+                s.border(full, t.line, 1.);
+            }
             Fly::Tray => {
                 s.heading(r(16., 6., 230., 36.), "システム トレイ", t.fg, 14.);
                 for (i, (name, action)) in [
@@ -551,9 +602,7 @@ impl Bar {
                 "Windows キー",
                 "⌘ 単押しでスタート",
                 self.have_keys,
-                Hit::Url(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-                ),
+                Hit::Input,
             ),
             (
                 "アクセシビリティ",

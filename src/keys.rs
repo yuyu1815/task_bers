@@ -1,6 +1,6 @@
 //! Listen-only tap for isolated Command releases. Chords use Carbon's
 //! registered hotkeys so that unregistered combinations pass through.
-use crate::{Event, queue};
+use crate::{Event, dispatch};
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -66,6 +66,7 @@ unsafe extern "C" {
 }
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
+    fn CGRequestListenEventAccess() -> bool;
     fn CGPreflightListenEventAccess() -> bool;
     fn CGEventTapCreate(
         loc: u32,
@@ -97,6 +98,15 @@ struct Hook {
 }
 thread_local! { static HOOK:RefCell<Hook>=RefCell::new(Hook::default()); }
 
+fn post(key: Key) {
+    // Leave the event tap immediately. AppKit runs on the next main-queue turn.
+    let action = block2::RcBlock::new(move || dispatch(Event::Key(key)));
+    unsafe {
+        let main: crate::mac::Id = objc2::msg_send![objc2::class!(NSOperationQueue), mainQueue];
+        let _: () = objc2::msg_send![&*main,addOperationWithBlock:&*action];
+    }
+}
+
 extern "C" fn tap_event(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
     HOOK.with_borrow_mut(|hook| unsafe {
         if kind >= 0xffff_fffe {
@@ -113,7 +123,7 @@ extern "C" fn tap_event(_: Ptr, kind: u32, event: Ptr, _: Ptr) -> Ptr {
                 other,
                 Duration::from_nanos(CGEventGetTimestamp(event)),
             ) {
-                queue(Event::Key(Key::Start));
+                post(Key::Start);
             }
         } else {
             hook.win.cancel();
@@ -141,7 +151,7 @@ extern "C" fn hot_event(_: Ptr, event: Ptr, _: Ptr) -> i32 {
     HOOK.with_borrow_mut(|hook| {
         hook.win.cancel();
         if let Some((_, key)) = hook.keys.get(id.id as usize) {
-            queue(Event::Key(*key))
+            post(*key)
         }
     });
     0
@@ -239,4 +249,12 @@ pub fn register(extra: bool) -> Vec<Key> {
         }
         failed
     })
+}
+
+pub fn request_access() {
+    unsafe {
+        if !CGPreflightListenEventAccess() {
+            CGRequestListenEventAccess();
+        }
+    }
 }

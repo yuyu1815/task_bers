@@ -62,6 +62,12 @@ define_class!(
         }
         #[unsafe(method(onMenu:))]
         fn on_menu(&self,sender:&AnyObject){let tag:isize=unsafe{msg_send![sender,tag]};dispatch(Event::Menu(tag as usize))}
+        #[unsafe(method(mouseEntered:))]
+        fn entered(&self,_event:&NSEvent){dispatch(Event::Tick)}
+        #[unsafe(method(mouseExited:))]
+        fn exited(&self,_event:&NSEvent){dispatch(Event::Tick)}
+        #[unsafe(method(onWorkspace:))]
+        fn workspace_changed(&self,_note:&AnyObject){dispatch(Event::Workspace)}
         #[unsafe(method(onTimer:))]
         fn on_timer(&self,_timer:&AnyObject){dispatch(Event::Tick)}
     }
@@ -87,6 +93,22 @@ define_class!(
     impl Sheet {
         #[unsafe(method(canBecomeKeyWindow))]
         fn key(&self)->bool{true}
+        #[unsafe(method(performKeyEquivalent:))]
+        fn shortcut(&self,e:&NSEvent)->bool{
+            let mods=e.modifierFlags().bits() & 0x1e0000;
+            if e.keyCode()==53 && mods==1<<18 {
+                dispatch(Event::Key(crate::keys::Key::Start));
+                true
+            } else if mods==1<<20 && matches!(e.keyCode(),0|6|7|8|9) {
+                let cmd=match e.keyCode(){
+                    0=>sel!(selectAll:),6=>sel!(undo:),7=>sel!(cut:),8=>sel!(copy:),_=>sel!(paste:)
+                };
+                unsafe {
+                    let responder:Option<Id>=msg_send![self,firstResponder];
+                    responder.is_some_and(|obj|msg_send![&*obj,tryToPerform:cmd,with:self])
+                }
+            }else{unsafe{msg_send![super(self),performKeyEquivalent:e]}}
+        }
         #[unsafe(method(canBecomeMainWindow))]
         fn main(&self)->bool{false}
     }
@@ -114,6 +136,10 @@ impl Panel {
             let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
             let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,scene:RefCell::default()})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
+            // Wake immediately on entry. No global mouse-move monitor.
+            let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
+            let area: Id = msg_send![raw,initWithRect:NSRect::default(),options:0x281usize,owner:&*view,userInfo:std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![&*view,addTrackingArea:&*area];
             let field = if popup {
                 let raw: Allocated<AnyObject> = msg_send![class!(NSTextField), alloc];
                 let field: Id = msg_send![raw,initWithFrame:rect(r(0.,0.,100.,25.))];
@@ -191,6 +217,22 @@ impl Panel {
     pub fn key(&self) -> bool {
         self.win.isKeyWindow()
     }
+    pub fn observe(&self) {
+        unsafe {
+            let center: Id = msg_send![&*crate::mac::workspace(), notificationCenter];
+            for event in [
+                "LaunchApplication",
+                "TerminateApplication",
+                "HideApplication",
+                "UnhideApplication",
+                "ActivateApplication",
+                "Wake",
+            ] {
+                let name = ns(&format!("NSWorkspaceDid{event}Notification"));
+                let _: () = msg_send![&*center,addObserver:&*self.view,selector:sel!(onWorkspace:),name:&*name,object:std::ptr::null::<AnyObject>()];
+            }
+        }
+    }
     pub fn timer(&self) -> Id {
         unsafe {
             let timer: Id = msg_send![class!(NSTimer),scheduledTimerWithTimeInterval:0.04f64,target:&*self.view,selector:sel!(onTimer:),userInfo:std::ptr::null::<AnyObject>(),repeats:true];
@@ -203,6 +245,15 @@ impl Panel {
             let menu = build_menu(options, &self.view);
             let _: bool = msg_send![&*menu,popUpMenuPositioningItem:std::ptr::null::<AnyObject>(),atLocation:NSPoint::new(p.0,p.1),inView:std::ptr::null::<AnyObject>()];
         }
+    }
+    pub fn test_level(&self) {
+        unsafe {
+            let _: () = msg_send![&*self.win,setLevel:0isize];
+            let _: () = msg_send![&*self.win, display];
+        }
+    }
+    pub fn number(&self) -> u32 {
+        self.win.windowNumber() as u32
     }
     pub fn snapshot(&self, file: &str) {
         unsafe {

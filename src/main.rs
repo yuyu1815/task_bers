@@ -28,6 +28,7 @@ enum Event {
     Menu(usize),
     Text,
     Tick,
+    Workspace,
     Outside,
 }
 thread_local! {
@@ -81,6 +82,13 @@ fn main() {
             ui::snapshots();
             return;
         }
+        if std::env::args().nth(1).as_deref() == Some("--check-capture") {
+            if let Err(e) = ui::check_capture() {
+                eprintln!("Preview check: {e}");
+                std::process::exit(1)
+            }
+            return;
+        }
         let path = home();
         fs::create_dir_all(&path).expect("TenBar settings directory");
         let lock = fs::File::create(path.join("instance.lock")).expect("TenBar lock");
@@ -89,7 +97,7 @@ fn main() {
         }
         keys::init();
         let mut bar = Bar::new(path.join("settings.json"), false);
-        let _timer = bar.bar.timer();
+        bar.bar.observe();
         bar.run();
         STATE.with_borrow_mut(|s| *s = Some(bar));
         let block = block2::RcBlock::new(|_e: *mut AnyObject| dispatch(Event::Outside));

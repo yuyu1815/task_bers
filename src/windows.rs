@@ -9,6 +9,8 @@ use std::{ffi::c_void, ptr::null, sync::mpsc::Sender};
 type Ptr = *const c_void;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn AXIsProcessTrustedWithOptions(options: &AnyObject) -> bool;
+    static kAXTrustedCheckOptionPrompt: *const AnyObject;
     fn AXIsProcessTrusted() -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> Ptr;
     fn AXUIElementSetMessagingTimeout(obj: Ptr, time: f32) -> i32;
@@ -190,6 +192,16 @@ pub fn list(pid: i32) -> Vec<Window> {
     }
 }
 
+// Match the native `CGImageRef` type encoding used by both AppKit and
+// ScreenCaptureKit. This type is never constructed or dereferenced here.
+#[repr(C)]
+struct CGImage {
+    _private: [u8; 0],
+}
+unsafe impl objc2::encode::RefEncode for CGImage {
+    const ENCODING_REF: objc2::encode::Encoding =
+        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGImage", &[]));
+}
 pub struct Image(Ptr);
 // SAFETY: CGImage is immutable. A callback transfers one retained reference.
 unsafe impl Send for Image {}
@@ -202,7 +214,7 @@ impl Image {
     pub fn ns_image(&self) -> Id {
         unsafe {
             let raw: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
-            msg_send![raw,initWithCGImage:self.0,size:NSSize::new(0.,0.)]
+            msg_send![raw,initWithCGImage:self.0.cast::<CGImage>(),size:NSSize::new(0.,0.)]
         }
     }
 }
@@ -218,6 +230,9 @@ pub fn capture(wins: &[Window], send: Sender<Preview>) {
     }
     let block = RcBlock::new(move |content: *mut AnyObject, _error: *mut AnyObject| {
         if content.is_null() {
+            if cfg!(debug_assertions) && !_error.is_null() {
+                eprintln!("ScreenCaptureKit: {}", unsafe { string(&*_error) })
+            }
             return;
         }
         unsafe {
@@ -236,9 +251,12 @@ pub fn capture(wins: &[Window], send: Sender<Preview>) {
                 let _: () = msg_send![&*config,setHeight:((height*factor) as usize).max(2)];
                 let _: () = msg_send![&*config,setShowsCursor:false];
                 let tx = send.clone();
-                let callback = RcBlock::new(move |img: Ptr, _err: *mut AnyObject| {
+                let callback = RcBlock::new(move |img: *const CGImage, _err: *mut AnyObject| {
+                    if cfg!(debug_assertions) && !_err.is_null() {
+                        eprintln!("ScreenCaptureKit: {}", string(&*_err))
+                    }
                     if !img.is_null() {
-                        let _ = tx.send((id, Image(CGImageRetain(img))));
+                        let _ = tx.send((id, Image(CGImageRetain(img.cast()))));
                     }
                 });
                 let _: () = msg_send![class!(SCScreenshotManager),captureImageWithFilter:&*filter,configuration:&*config,completionHandler:&*callback];
@@ -247,5 +265,13 @@ pub fn capture(wins: &[Window], send: Sender<Preview>) {
     });
     unsafe {
         let _: () = msg_send![class!(SCShareableContent),getShareableContentExcludingDesktopWindows:true,onScreenWindowsOnly:true,completionHandler:&*block];
+    }
+}
+
+pub fn request_access() {
+    unsafe {
+        let yes: Id = msg_send![class!(NSNumber),numberWithBool:true];
+        let opts: Id = msg_send![class!(NSDictionary),dictionaryWithObject:&*yes,forKey:kAXTrustedCheckOptionPrompt];
+        AXIsProcessTrustedWithOptions(&opts);
     }
 }
