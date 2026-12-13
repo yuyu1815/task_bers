@@ -136,6 +136,7 @@ pub fn snapshots() {
     bar.pop.update(scene);
     bar.pop.snapshot("target/shots/map.png");
     panel_checks(&mut bar);
+    resize_checks(bar.time);
 }
 
 /// Off-screen AppKit integration, including animation selectors and reflow
@@ -342,4 +343,53 @@ fn window_examples(bar: &mut Bar, examples: [Id; 2]) {
     bar.pop.snapshot("target/shots/hover.png");
     bar.dismiss();
     assert!(bar.images.is_empty() && bar.receiver.is_none() && bar.peek_layer.is_none());
+}
+
+fn resize_checks(time: Date) {
+    let mut bar = Bar::new(PathBuf::new(), true);
+    bar.time = time;
+    bar.screen = r(0., 0., 860., 800.);
+    bar.config.locked = false;
+    bar.running = bar
+        .catalog
+        .iter()
+        .filter(|a| {
+            a.path.starts_with("/System/Applications/") && !bar.config.pins.contains(&a.path)
+        })
+        .take(12)
+        .cloned()
+        .enumerate()
+        .map(|(i, mut a)| {
+            a.pid = 2200 + i as i32;
+            a
+        })
+        .collect();
+    for (edge, x, y, to_x, to_y) in [
+        (Edge::Bottom, 490., 2., 490., -38.),
+        (Edge::Top, 490., 78., 490., 118.),
+        (Edge::Left, 62., 202., 158., 202.),
+        (Edge::Right, 2., 202., -38., 202.),
+    ] {
+        bar.config.edge = edge;
+        bar.layout();
+        bar.bar_mouse(x, y, Pointer::Down, 0);
+        assert!(bar.resize_offset.is_some());
+        bar.bar_mouse(to_x, to_y, Pointer::Drag, 0);
+        bar.bar_mouse(to_x, to_y, Pointer::Up, 0);
+        assert!(bar.down.is_none() && bar.resize_offset.is_none());
+        assert_eq!(bar.search_box(), None);
+        let f = bar.bar.frame;
+        match edge {
+            Edge::Bottom => {
+                assert_eq!(f.h, 80.);
+                bar.bar.snapshot("target/shots/resize.png")
+            }
+            Edge::Top => assert_eq!(f.h, 120.),
+            Edge::Left => assert_eq!(f.w, 160.),
+            Edge::Right => assert_eq!(f.w, 200.),
+        };
+        assert_eq!(bar.config.edge, edge);
+    }
+    assert_eq!(bar.config.vertical_width, 200);
+    assert_eq!(bar.config.bar_rows, 3);
 }

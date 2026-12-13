@@ -19,6 +19,7 @@ struct Surface {
     child: bool,
     scene: RefCell<Scene>,
     translucent: Cell<bool>,
+    grip: Cell<Option<(Rect, bool)>>,
 }
 define_class!(
     #[unsafe(super(NSView))]
@@ -28,6 +29,19 @@ define_class!(
     impl Canvas {
         #[unsafe(method(isFlipped))]
         fn flipped(&self)->bool{true}
+        #[unsafe(method(resetCursorRects))]
+        fn cursors(&self) {
+            if let Some((b,vertical)) = self.ivars().grip.get() {
+                unsafe {
+                    let cursor: Id = if vertical {
+                        msg_send![class!(NSCursor),resizeLeftRightCursor]
+                    } else {
+                        msg_send![class!(NSCursor),resizeUpDownCursor]
+                    };
+                    let _:()=msg_send![self,addCursorRect:rect(b),cursor:&*cursor];
+                }
+            }
+        }
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts(&self)->bool{true}
         #[unsafe(method(acceptsFirstMouse:))]
@@ -207,7 +221,7 @@ impl Panel {
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
             let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false)})),initWithFrame:rect(frame)];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new(None)})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
@@ -314,6 +328,14 @@ impl Panel {
                 let _: () = msg_send![&*anim,setDuration:if distance>10. {0.155f64}else{0.095f64}];
                 let _: () = msg_send![&*anim,setTimingFunction:&*ease];
                 let _: () = msg_send![&*layer,addAnimation:&*anim,forKey:&*ns(key)];
+            }
+        }
+    }
+    pub fn grip(&self, handle: Option<Rect>, vertical: bool) {
+        let state = handle.map(|b| (b, vertical));
+        if self.view.ivars().grip.replace(state) != state {
+            unsafe {
+                let _: () = msg_send![&*self.win,invalidateCursorRectsForView:&*self.view];
             }
         }
     }

@@ -145,6 +145,9 @@ impl Bar {
         self.draw_popup();
     }
     pub(crate) fn search_box(&self) -> Option<Rect> {
+        if self.config.edge.vertical() {
+            return None;
+        }
         self.cells
             .iter()
             .find_map(|(item, b)| (*item == Item::Search && b.w >= 130.).then_some(*b))

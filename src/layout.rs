@@ -44,18 +44,27 @@ pub enum Item {
     Actions,
     Desktop,
 }
-pub fn thickness(c: &Config) -> f64 {
-    if c.edge.vertical() {
-        if c.small { 50. } else { 64. }
-    } else if c.small {
-        30.
-    } else {
-        40.
-    }
+fn row_height(c: &Config) -> f64 {
+    if c.small { 30. } else { 40. }
 }
-/// Screen coordinates here are AppKit's (bottom-left), item coordinates are flipped.
+fn minimum_width(c: &Config) -> f64 {
+    if c.small { 50. } else { 64. }
+}
+fn max_rows(c: &Config, s: Rect) -> u8 {
+    ((s.h * 0.5 / row_height(c)).floor() as u8).clamp(1, 12)
+}
+fn max_width(c: &Config, s: Rect) -> f64 {
+    (s.w * 0.5).min(s.w - 324.).max(minimum_width(c)).floor()
+}
+/// Screen coordinates are AppKit's (bottom-left), item coordinates are flipped.
 pub fn frame(c: &Config, s: Rect, hidden: bool) -> Rect {
-    let t = if hidden { 2. } else { thickness(c) };
+    let t = if hidden {
+        2.
+    } else if c.edge.vertical() {
+        f64::from(c.vertical_width).clamp(minimum_width(c), max_width(c, s))
+    } else {
+        row_height(c) * f64::from(c.bar_rows.clamp(1, max_rows(c, s)))
+    };
     match c.edge {
         Edge::Bottom => r(s.x, s.y, s.w, t),
         Edge::Top => r(s.x, s.y + s.h - t, s.w, t),
@@ -63,6 +72,59 @@ pub fn frame(c: &Config, s: Rect, hidden: bool) -> Rect {
         Edge::Left => r(s.x, s.y, t, s.h),
     }
 }
+/// Four points on the inside edge, never the two outer screen corners.
+pub fn grip(c: &Config, bar: Rect) -> Option<Rect> {
+    if c.locked || bar.w < 5. || bar.h < 5. {
+        return None;
+    }
+    Some(match c.edge {
+        Edge::Bottom => r(0., 0., bar.w, 4.),
+        Edge::Top => r(0., bar.h - 4., bar.w, 4.),
+        Edge::Left => r(bar.w - 4., 0., 4., bar.h),
+        Edge::Right => r(0., 0., 4., bar.h),
+    })
+}
+pub fn resize(c: &mut Config, screen: Rect, mx: f64, my: f64) -> bool {
+    if c.locked {
+        return false;
+    }
+    let distance = match c.edge {
+        Edge::Bottom => my - screen.y,
+        Edge::Top => screen.y + screen.h - my,
+        Edge::Left => mx - screen.x,
+        Edge::Right => screen.x + screen.w - mx,
+    };
+    let old = (c.bar_rows, c.vertical_width);
+    if c.edge.vertical() {
+        let width = distance
+            .round()
+            .clamp(minimum_width(c), max_width(c, screen));
+        c.vertical_width = if width <= minimum_width(c) {
+            0
+        } else {
+            width as u16
+        };
+    } else {
+        c.bar_rows = ((distance / row_height(c)).round() as u8).clamp(1, max_rows(c, screen));
+    }
+    old != (c.bar_rows, c.vertical_width)
+}
+pub fn nearest_edge(screen: Rect, mx: f64, my: f64) -> Option<Edge> {
+    let distances = [
+        (mx - screen.x, Edge::Left),
+        (screen.x + screen.w - mx, Edge::Right),
+        (my - screen.y, Edge::Bottom),
+        (screen.y + screen.h - my, Edge::Top),
+    ];
+    if distances.iter().any(|(d, _)| *d < -0.01) {
+        return None;
+    }
+    distances
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .and_then(|(d, e)| (d < 64.).then_some(e))
+}
+
 pub fn popup(
     edge: Edge,
     bar: Rect,
@@ -100,6 +162,11 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
     use Item::*;
     let v = c.edge.vertical();
     let len = if v { bar.h } else { bar.w };
+    let rows = if v {
+        1
+    } else {
+        (bar.h / row_height(c)).floor().max(1.) as usize
+    };
     let cell = if v {
         40.
     } else if c.small {
@@ -153,7 +220,7 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
     if c.search != crate::model::Search::Off && len >= 380. {
         add(
             Search,
-            if c.search == crate::model::Search::Box && !v && !c.small && len >= 900. {
+            if c.search == crate::model::Search::Box && !v && !c.small && rows == 1 && len >= 900. {
                 288.
             } else {
                 44.
@@ -164,21 +231,25 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
         add(View, if v { 40. } else { 48. });
     }
     let width = if c.labels && !v {
-        ((end - x) / count.max(1) as f64).floor().clamp(104., 176.)
+        ((end - x) / count.div_ceil(rows).max(1) as f64)
+            .floor()
+            .clamp(104., 176.)
     } else {
         cell
     };
-    let over = width * count as f64 > end - x;
-    let limit = end - if over { 32. } else { 0. };
-    for i in 0..count {
-        if x + width > limit {
-            break;
+    let over = count > rows * (((end - x) / width).floor() as usize);
+    let available = end - x - if over { 32. } else { 0. };
+    let columns = (available / width).floor() as usize;
+    for i in 0..count.min(rows * columns) {
+        let mut cell = slot(x + (i % columns) as f64 * width, width);
+        if rows > 1 {
+            cell.h = row_height(c);
+            cell.y = (i / columns) as f64 * cell.h;
         }
-        result.push((App(i), slot(x, width)));
-        x += width;
+        result.push((App(i), cell));
     }
     if over {
-        result.push((Overflow, slot(x, 32.)))
+        result.push((Overflow, slot(x + columns as f64 * width, 32.)))
     }
     result
 }
@@ -309,7 +380,7 @@ pub fn navigate(
 ) -> Option<Item> {
     let mut targets = cells
         .iter()
-        .filter_map(|(item, b)| {
+        .filter_map(|(item, _)| {
             let visible = if tray {
                 matches!(
                     item,
@@ -323,11 +394,12 @@ pub fn navigate(
             } else {
                 matches!(item, Item::App(_) | Item::Overflow)
             };
-            visible.then_some((*item, b.x + b.y))
+            visible.then_some(*item)
         })
         .collect::<Vec<_>>();
-    targets.sort_by(|a, b| a.1.total_cmp(&b.1));
-    if reverse {
+    // The tray is laid out from the far edge. Apps are emitted in pin order,
+    // including when the second row starts again at the left.
+    if tray != reverse {
         targets.reverse()
     }
     if targets.is_empty() {
@@ -335,9 +407,9 @@ pub fn navigate(
     }
     let i = targets
         .iter()
-        .position(|(item, _)| Some(*item) == current)
+        .position(|item| Some(*item) == current)
         .map_or(0, |n| (n + 1) % targets.len());
-    Some(targets[i].0)
+    Some(targets[i])
 }
 #[test]
 fn focus_follows_screen_order_and_wraps() {
@@ -537,4 +609,86 @@ fn peek_selects_display_with_largest_coverage() {
         peek_display(900., [main, left], r(2000., 0., 80., 90.)),
         None
     );
+}
+
+#[cfg(test)]
+mod sizing {
+    use super::*;
+    #[test]
+    fn resizing_is_bounded_and_disjoint_from_moving() {
+        let screen = r(-1200., -50., 1200., 800.);
+        for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+            let mut c = Config {
+                edge,
+                ..Default::default()
+            };
+            let single = frame(&c, screen, false);
+            assert_eq!(grip(&c, single), None);
+            assert!(!resize(&mut c, screen, -390., 600.));
+            c.locked = false;
+            assert!(grip(&c, single).is_some());
+            assert!(grip(&c, frame(&c, screen, true)).is_none());
+            let (x, y) = match edge {
+                Edge::Top => (-500., 670.),
+                Edge::Bottom => (-600., 30.),
+                Edge::Left => (-1090., 100.),
+                Edge::Right => (-110., 100.),
+            };
+            assert!(resize(&mut c, screen, x, y));
+            let larger = frame(&c, screen, false);
+            if edge.vertical() {
+                assert_eq!(larger.w, 110.);
+                assert_eq!(c.bar_rows, 1);
+            } else {
+                assert_eq!(larger.h, 80.);
+                assert_eq!(c.vertical_width, 0);
+            }
+            assert!(!resize(&mut c, screen, x, y));
+            resize(&mut c, screen, -600., 350.);
+            let max = frame(&c, screen, false);
+            assert!(if edge.vertical() {
+                max.w <= 600.
+            } else {
+                max.h <= 400.
+            });
+        }
+        assert_eq!(nearest_edge(screen, -599., -55.), None);
+        assert_eq!(nearest_edge(screen, -599., 350.), None);
+        assert_eq!(nearest_edge(screen, -1199., 350.), Some(Edge::Left));
+        assert_eq!(nearest_edge(screen, -1., 350.), Some(Edge::Right));
+    }
+    #[test]
+    fn overflowing_rows_preserve_focus_and_all_hit_targets() {
+        for len in [390., 660., 768., 896., 1200., 1920.] {
+            for edge in [Edge::Top, Edge::Bottom] {
+                for (small, labels) in [(false, false), (true, false), (false, true), (true, true)]
+                {
+                    let mut c = Config {
+                        edge,
+                        small,
+                        labels,
+                        ..Default::default()
+                    };
+                    for bar_rows in [2, 3, 10] {
+                        c.bar_rows = bar_rows;
+                        let frame = frame(&c, r(-len, 0., len, 720.), false);
+                        let cells = items(&c, frame, 500);
+                        let mut last = None;
+                        for (item, b) in &cells {
+                            assert_eq!(
+                                button_at(&cells, frame, b.x + b.w / 2., b.y + b.h / 2.),
+                                Some(*item)
+                            );
+                            assert!(b.x + b.w <= frame.w && b.y + b.h <= frame.h);
+                            if matches!(item, Item::App(_) | Item::Overflow) {
+                                assert_eq!(navigate(&cells, last, false, false), Some(*item));
+                                last = Some(*item);
+                            }
+                        }
+                        assert_eq!(last, Some(Item::Overflow));
+                    }
+                }
+            }
+        }
+    }
 }

@@ -120,6 +120,7 @@ pub struct Bar {
     pub hot: Option<Hit>,
     pub drag: Option<(String, usize)>,
     pub down: Option<(Item, f64, f64)>,
+    resize_offset: Option<f64>,
     popup_down: Option<Hit>,
     pub fly: Fly,
     pub anchor: Option<Item>,
@@ -214,6 +215,7 @@ impl Bar {
             hot: None,
             drag: None,
             down: None,
+            resize_offset: None,
             popup_down: None,
             fly: Fly::None,
             anchor: None,
@@ -295,6 +297,10 @@ impl Bar {
         self.failed_keys = keys::register(&self.config.shortcuts);
         self.draw_bar();
         self.note_active(self.active);
+        self.bar.grip(
+            layout::grip(&self.config, self.bar.frame),
+            self.config.edge.vertical(),
+        );
         self.bar.show(false);
     }
     pub fn icon(&mut self, path: &str) -> Id {
@@ -318,6 +324,10 @@ impl Bar {
         self.bar.fullscreen_strip(self.hidden && self.full);
         self.bar
             .set(layout::frame(&self.config, self.screen, self.hidden));
+        self.bar.grip(
+            layout::grip(&self.config, self.bar.frame),
+            self.config.edge.vertical(),
+        );
         self.regroup();
         self.draw_bar();
     }
@@ -1537,10 +1547,37 @@ impl Bar {
                 if self.fly == Fly::Tip {
                     self.dismiss()
                 }
+                let f = self.bar.frame;
+                if layout::grip(&self.config, f).is_some_and(|g| g.contains(x, y)) {
+                    self.dismiss();
+                    self.resize_offset = Some(match self.config.edge {
+                        Edge::Left => f.w - x,
+                        Edge::Right => x,
+                        Edge::Bottom => y,
+                        Edge::Top => f.h - y,
+                    });
+                    self.down = Some((Item::Overflow, x, y));
+                    return;
+                }
+                self.resize_offset = None;
                 self.down = Some((item.unwrap_or(Item::Overflow), x, y));
                 self.draw_bar()
             }
             Pointer::Drag => {
+                if let Some(offset) = self.resize_offset {
+                    let frame = self.bar.frame;
+                    let (mut mx, mut my) = (frame.x + x, frame.y + frame.h - y);
+                    match self.config.edge {
+                        Edge::Left => mx += offset,
+                        Edge::Right => mx -= offset,
+                        Edge::Bottom => my += offset,
+                        Edge::Top => my -= offset,
+                    }
+                    if layout::resize(&mut self.config, self.screen, mx, my) {
+                        self.layout()
+                    }
+                    return;
+                }
                 if let Some((Item::App(i), x0, y0)) = self.down
                     && (x - x0).abs() + (y - y0).abs() > 5.
                     && let Some(app) = self.apps.get(i)
@@ -1557,6 +1594,11 @@ impl Bar {
             }
             Pointer::Up => {
                 let down = self.down.take();
+                if self.resize_offset.take().is_some() {
+                    self.persist();
+                    self.draw_bar();
+                    return;
+                }
                 if let Some((path, to)) = self.drag.take() {
                     if r(0., 0., self.bar.frame.w, self.bar.frame.h).contains(x, y) {
                         self.config.reorder(path, to);
@@ -1565,21 +1607,18 @@ impl Bar {
                 } else if !self.config.locked
                     && let Some((Item::Overflow, px, py)) = down
                     && self.item_at(px, py).is_none()
+                    && (x - px).abs() + (y - py).abs() > 5.
                 {
                     let (mx, my) = mac::mouse();
-                    let s = self.screen;
-                    let distances = [
-                        (mx - s.x, Edge::Left),
-                        (s.x + s.w - mx, Edge::Right),
-                        (my - s.y, Edge::Bottom),
-                        (s.y + s.h - my, Edge::Top),
-                    ];
-                    if let Some((dist, e)) =
-                        distances.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
-                        && dist < 64.
-                    {
-                        self.config.edge = e;
-                        self.save()
+                    let displays = mac::screens();
+                    if let Some((id, edge)) = displays.iter().find_map(|(id, _, screen)| {
+                        layout::nearest_edge(*screen, mx, my).map(|edge| (*id, edge))
+                    }) {
+                        if self.config.display != 0 || displays.first().is_none_or(|s| s.0 != id) {
+                            self.config.display = id;
+                        }
+                        self.config.edge = edge;
+                        self.save();
                     }
                 } else if let Some(i) = item
                     && let Some((d, px, py)) = down

@@ -51,7 +51,7 @@ impl Bar {
                     b.center(18., 18.),
                     if hovered { 0x29a5f6 } else { t.fg },
                 ),
-                Search if b.w >= 130. => {
+                Search if !v && b.w >= 130. => {
                     s.fill(b, WHITE);
                     if hovered {
                         s.border(b, if open { BLUE } else { 0x9c9c9c }, 2.)
@@ -78,7 +78,22 @@ impl Bar {
                 Sound => s.glyph(self.sound_glyph(), b.center(17., 17.), t.fg),
                 Actions => s.glyph("actions", b.center(18., 18.), t.fg),
                 Clock => {
-                    if small && !v {
+                    if !v && b.h >= 60. {
+                        let clock = b.center(b.w, 51.);
+                        for (i, text) in [
+                            self.time.clock(self.config.seconds),
+                            format!(
+                                "{}曜日",
+                                calendar::weekday(self.time.year, self.time.month, self.time.day)
+                            ),
+                            self.time.date(),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            s.center(clock.at(0., i as f64 * 17., b.w, 17.), text, t.fg, 12.);
+                        }
+                    } else if small && !v {
                         s.center(b, self.time.clock(self.config.seconds), t.fg, 12.)
                     } else {
                         let pair = b.center(b.w, 34.);
@@ -88,7 +103,7 @@ impl Bar {
                             t.fg,
                             if v { 11. } else { 12. },
                         );
-                        let date = if v {
+                        let date = if v && b.w < 80. {
                             format!("{:02}/{:02}", self.time.month, self.time.day)
                         } else {
                             self.time.date()
@@ -135,7 +150,7 @@ impl Bar {
                     if stacked {
                         icon.x -= 2.;
                     }
-                    if self.config.labels && !v {
+                    if self.config.labels && (!v || b.w >= 104.) {
                         icon.x = b.x + 7.;
                         s.text(b.at(sz + 13., 0., b.w - sz - 17., b.h), &a.name, t.fg, 12.);
                     }
@@ -173,6 +188,15 @@ impl Bar {
             if self.fly == Fly::Navigate && self.anchor == Some(item) {
                 s.border(b.inset(1.), t.fg, 1.);
             }
+        }
+        if let Some(b) = tenbar::layout::grip(&self.config, frame) {
+            let line = match self.config.edge {
+                Edge::Left => b.at(b.w - 1., 0., 1., b.h),
+                Edge::Right => b.at(0., 0., 1., b.h),
+                Edge::Top => b.at(0., b.h - 1., b.w, 1.),
+                Edge::Bottom => b.at(0., 0., b.w, 1.),
+            };
+            s.fill(line, t.line);
         }
         s
     }
