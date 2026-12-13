@@ -869,6 +869,14 @@ impl Bar {
                 } else {
                     None
                 };
+                if self.fly == Fly::Start
+                    && in_pop
+                    && self.launcher.focus != tenbar::launcher::Focus::Idle
+                {
+                    self.launcher.focus = tenbar::launcher::Focus::Idle;
+                    self.launcher.keyboard = false;
+                    self.draw_popup();
+                }
                 if self.hot != hot {
                     self.hot = hot;
                     self.draw_popup()
@@ -1160,6 +1168,12 @@ impl Bar {
             return;
         }
         match code {
+            123..=126 | 48 | tenbar::launcher::BACK_TAB if self.fly == Fly::Start => {
+                self.start_key(code)
+            }
+            48 | tenbar::launcher::BACK_TAB if self.fly == Fly::Search => {
+                self.cycle_filter(code != 48)
+            }
             123 | 126 if self.fly == Fly::Calendar => self.action(Hit::Month(-1), false),
             124 | 125 if self.fly == Fly::Calendar => self.action(Hit::Month(1), false),
             36 | 76 if self.fly == Fly::Calendar => self.action(Hit::Today, false),
@@ -1170,6 +1184,8 @@ impl Bar {
             53 if self.fly == Fly::Start && (self.launcher.alphabet || self.launcher.rail) => {
                 self.launcher.alphabet = false;
                 self.launcher.rail = false;
+                self.launcher.focus = tenbar::launcher::Focus::Idle;
+                self.launcher.keyboard = false;
                 self.draw_popup()
             }
             53 => self.dismiss(),
@@ -1744,6 +1760,19 @@ pub fn snapshots() {
 /// of the native material when switching orientation or compact search.
 fn panel_checks(bar: &mut Bar) {
     bar.dismiss();
+    bar.bar.check_editor();
+    assert!(!crate::QUEUE.take().is_empty());
+    let added = mac::recently_added(&bar.catalog);
+    assert!(added.is_empty()); // The demo catalog includes only system apps.
+    let sample = [App::new(
+        std::env::current_dir()
+            .unwrap()
+            .join("target/shots")
+            .to_string_lossy()
+            .to_string(),
+        "TenBar".into(),
+    )];
+    assert!(mac::recently_added(&sample).iter().all(|i| *i == 0));
     for (n, (edge, light, enabled)) in [
         (Edge::Top, false, true),
         (Edge::Right, true, true),
@@ -1762,11 +1791,29 @@ fn panel_checks(bar: &mut Bar) {
         bar.bar.snapshot(&format!("target/shots/test-edge-{n}.png"));
         bar.start();
         assert_eq!(bar.fly, Fly::Start);
+        use tenbar::launcher::{BACK_TAB, Focus};
+        for (code, expected) in [
+            (48, Focus::List),
+            (48, Focus::Tile(0)),
+            (125, Focus::Tile(3)),
+            (124, Focus::Tile(4)),
+            (48, Focus::Rail(0)),
+            (126, Focus::Rail(5)),
+            (BACK_TAB, Focus::Tile(0)),
+            (123, Focus::List),
+        ] {
+            bar.keyboard(code);
+            assert_eq!(bar.launcher.focus, expected);
+        }
         bar.pop.animate(edge, 22.);
         bar.pop
             .snapshot(&format!("target/shots/test-start-{n}.png"));
         bar.type_search("電卓".into());
         assert_eq!(bar.fly, Fly::Search);
+        bar.keyboard(BACK_TAB);
+        assert!(bar.launcher.category == Category::Settings);
+        bar.keyboard(48);
+        assert!(bar.launcher.category == Category::All);
         assert!(
             bar.hits
                 .iter()

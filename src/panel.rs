@@ -62,10 +62,18 @@ define_class!(
         #[unsafe(method(controlTextDidChange:))]
         fn changed(&self,_notice:&AnyObject){dispatch(Event::Text)}
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn command(&self,_field:&AnyObject,_view:&AnyObject,cmd:Sel)->bool {
+        fn command(&self,field:&AnyObject,view:&AnyObject,cmd:Sel)->bool {
+            // Never intercept the input method's candidate selection.
+            if unsafe {msg_send![view,hasMarkedText]} { return false.into(); }
             let code=if cmd==sel!(insertNewline:){36}else if cmd==sel!(cancelOperation:){53}
              else if cmd==sel!(moveDown:){125}else if cmd==sel!(moveUp:){126}
-             else if cmd==sel!(insertTab:){48}else{return false.into()};
+             else if cmd==sel!(insertTab:){48}
+             else if cmd==sel!(insertBacktab:){tenbar::launcher::BACK_TAB}
+             else if cmd==sel!(moveLeft:) || cmd==sel!(moveRight:){
+                let text:Retained<NSString> = unsafe{ msg_send![field,stringValue] };
+                if !text.is_empty() { return false.into(); }
+                if cmd==sel!(moveLeft:){123}else{124}
+             }else{return false.into()};
             dispatch(Event::Input(code)); true
         }
         #[unsafe(method(mouseEntered:))]
@@ -398,6 +406,31 @@ impl Panel {
     }
     pub fn number(&self) -> u32 {
         self.win.windowNumber() as u32
+    }
+    /// Exercise the actual delegate through the Objective-C runtime with
+    /// an in-memory editor. No event is posted to the user's applications.
+    pub fn check_editor(&self) {
+        use objc2_foundation::NSRange;
+        unsafe {
+            let editor: Id = msg_send![class!(NSTextView), new];
+            let handles = |cmd: Sel| -> bool {
+                msg_send![&*self.view,control:&*self.field,textView:&*editor,doCommandBySelector:cmd]
+            };
+            assert!(handles(sel!(moveRight:)));
+            assert!(handles(sel!(insertBacktab:)));
+            let _: () = msg_send![&*self.field,setStringValue:&*ns("電卓")];
+            assert!(!handles(sel!(moveLeft:)));
+            assert!(handles(sel!(moveDown:)));
+            let _: () = msg_send![&*editor,setMarkedText:&*ns("でんたく"),selectedRange:NSRange::new(4,0),replacementRange:NSRange::new(isize::MAX as usize,0)];
+            for cmd in [
+                sel!(moveDown:),
+                sel!(insertNewline:),
+                sel!(cancelOperation:),
+            ] {
+                assert!(!handles(cmd));
+            }
+            let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
+        }
     }
     pub fn snapshot(&self, file: &str) {
         unsafe {

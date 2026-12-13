@@ -158,3 +158,66 @@ mod tests {
         assert_eq!(tile_rows(128.), 1);
     }
 }
+
+pub const BACK_TAB: u16 = 0x100;
+
+/// Focus moves between visible Start regions without taking the field
+/// editor away from an IME. The list scrolls independently from the tiles.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    #[default]
+    Idle,
+    List,
+    Tile(usize),
+    Rail(usize),
+}
+impl Focus {
+    pub fn next(self, code: u16, tiles: usize) -> Self {
+        use Focus::*;
+        let first = if tiles > 0 { Tile(0) } else { Rail(0) };
+        match (code, self) {
+            (48, Idle | Rail(_)) | (BACK_TAB, Tile(_)) => List,
+            (48, List) => first,
+            (48, Tile(_)) | (BACK_TAB, List | Idle) => Rail(0),
+            (BACK_TAB, Rail(_)) => {
+                if tiles > 0 {
+                    Tile(0)
+                } else {
+                    List
+                }
+            }
+            (123, Idle | List) => Rail(0),
+            (124, Rail(_)) => List,
+            (124, Idle | List) if tiles > 0 => Tile(0),
+            (123, Tile(i)) if i.is_multiple_of(3) => List,
+            (123, Tile(i)) => Tile(i - 1),
+            (124, Tile(i)) if i % 3 != 2 && i + 1 < tiles => Tile(i + 1),
+            (125, Tile(i)) if i + 3 < tiles => Tile(i + 3),
+            (126, Tile(i)) if i >= 3 => Tile(i - 3),
+            (125, Rail(i)) => Rail((i + 1) % 6),
+            (126, Rail(i)) => Rail((i + 5) % 6),
+            (125 | 126, Idle) => List,
+            _ => self,
+        }
+    }
+}
+#[test]
+fn tab_and_arrows_stay_on_visible_tiles() {
+    use Focus::*;
+    assert_eq!(Idle.next(48, 9).next(48, 9), Tile(0));
+    assert_eq!(Tile(0).next(125, 4).next(124, 4), Tile(3));
+    assert_eq!(Tile(3).next(123, 4), List);
+    assert_eq!(List.next(48, 0), Rail(0));
+    assert_eq!(Rail(0).next(BACK_TAB, 0), List);
+    assert_eq!(Rail(0).next(126, 0), Rail(5));
+    assert_eq!(Rail(5).next(125, 0), Rail(0));
+    for count in 1..32 {
+        for i in 0..count {
+            for code in [123, 124, 125, 126, 48, BACK_TAB] {
+                if let Tile(k) = Tile(i).next(code, count) {
+                    assert!(k < count);
+                }
+            }
+        }
+    }
+}

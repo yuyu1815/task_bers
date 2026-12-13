@@ -7,7 +7,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use tenbar::{
-    launcher::{self, GRID, HEADINGS, RAIL, ROW, Row},
+    launcher::{self, Focus, GRID, HEADINGS, RAIL, ROW, Row},
     layout::{Item, Rect, r},
     model::{self, App},
 };
@@ -65,6 +65,7 @@ pub struct Launcher {
     pub rail: bool,
     rail_since: Option<Instant>,
     pub keyboard: bool,
+    pub focus: Focus,
     pub category: Category,
     pub from_start: bool,
     pub drag_target: Option<usize>,
@@ -272,17 +273,67 @@ impl Bar {
     }
     pub(super) fn search_rows(&self) -> usize {
         if self.home_search() {
-            return self.launcher.found.len().max(1);
+            return self.visible_home_items().max(1);
         }
         let extra = if self.search_box().is_some() { 0. } else { 40. };
         (((self.pop.frame.h - 108. - extra) / 52.).floor() as usize).max(1)
     }
+    fn visible_home_items(&self) -> usize {
+        let bottom = self.pop.frame.h - if self.search_box().is_some() { 0. } else { 40. };
+        let recent = ((bottom - 370.) / 56.).floor() as usize;
+        self.launcher.found.len().min(self.launcher.top + recent)
+    }
     pub(super) fn launch_length(&self) -> usize {
         if self.fly == Fly::Start {
             self.launcher.index.len()
+        } else if self.home_search() {
+            self.visible_home_items()
         } else {
             self.launcher.found.len()
         }
+    }
+    pub(super) fn start_key(&mut self, code: u16) {
+        let tile_count = if self.pop.frame.w >= GRID + 100. {
+            self.config.tiles.len()
+        } else {
+            0
+        };
+        let old = self.launcher.focus;
+        let next = old.next(code, tile_count);
+        self.launcher.focus = next;
+        self.launcher.alphabet = false;
+        self.launcher.rail = matches!(next, Focus::Rail(_));
+        self.launcher.rail_since = None;
+        self.hot = None;
+        match next {
+            Focus::Idle => return,
+            Focus::List => {
+                if !self.launcher.keyboard || matches!(code, 125 | 126) {
+                    self.step_launcher(code == 126);
+                    return;
+                }
+            }
+            Focus::Tile(i) => {
+                let rows = launcher::tile_rows(self.pop.frame.h);
+                let offset = &mut self.launcher.tile_offset;
+                *offset = (*offset).min(i / 3).max((i / 3 + 1).saturating_sub(rows));
+            }
+            Focus::Rail(_) => {}
+        }
+        self.draw_popup();
+    }
+    pub(super) fn cycle_filter(&mut self, backwards: bool) {
+        let filters = [
+            Category::All,
+            Category::Apps,
+            Category::Places,
+            Category::Settings,
+        ];
+        let idx = filters
+            .iter()
+            .position(|c| *c == self.launcher.category)
+            .unwrap_or(0);
+        self.choose_category(filters[(idx + if backwards { 3 } else { 1 }) % 4]);
     }
     pub(super) fn step_launcher(&mut self, reverse: bool) {
         let n = self.launch_length();
@@ -295,6 +346,7 @@ impl Bar {
             (self.selected + if reverse { n - 1 } else { 1 }) % n
         };
         if self.fly == Fly::Start {
+            self.launcher.focus = Focus::List;
             self.launcher.alphabet = false;
             self.launcher.rail = false;
             while matches!(self.launcher.index[next], Row::Header(_) | Row::Added) {
@@ -315,6 +367,14 @@ impl Bar {
         if self.fly == Fly::Search {
             if let Some(e) = self.launcher.found.get(self.selected) {
                 self.action(e.action.clone(), false);
+            }
+        } else if let Focus::Tile(i) = self.launcher.focus {
+            if let Some(path) = self.config.tiles.get(i) {
+                self.action(Hit::Tile(i, path.clone()), false);
+            }
+        } else if let Focus::Rail(i) = self.launcher.focus {
+            if let Some((hit, _)) = self.hits.iter().filter(|(_, b)| b.x == 0.).nth(i) {
+                self.action(hit.clone(), false);
             }
         } else if self.launcher.index.get(self.selected) == Some(&Row::Fold) {
             self.fold_added();
@@ -340,11 +400,12 @@ impl Bar {
             self.selected = i + 1;
         }
         self.launcher.keyboard = false;
+        self.launcher.focus = Focus::Idle;
         self.launcher.alphabet = !self.launcher.alphabet;
         self.draw_popup()
     }
     pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
-        if self.fly != Fly::Start {
+        if self.fly != Fly::Start || self.launcher.focus != Focus::Idle {
             return;
         }
         if self.pop.frame.contains(x, y)
@@ -368,6 +429,7 @@ impl Bar {
         let panel = if light { 0xe8eef2 } else { 0x233039 };
         let hover = if light { 0xd3dce2 } else { 0x425059 };
         let tile = if light { 0xf9fbfc } else { 0x3a464e };
+        let list_focus = self.launcher.focus == Focus::List;
         s.background(r(0., 0., w, h), panel, 0.74);
         if self.launcher.alphabet {
             let height = ((h - 30.) / 10.).min(55.).floor();
@@ -412,7 +474,7 @@ impl Bar {
                         );
                     }
                     Row::Fold => {
-                        if self.hit(Hit::Fold, b) || self.launcher.keyboard && self.selected == i {
+                        if self.hit(Hit::Fold, b) || list_focus && self.selected == i {
                             s.fill(b, hover)
                         }
                         let (label, x, g) = if self.launcher.expanded {
@@ -432,10 +494,10 @@ impl Bar {
                     Row::App(k) => {
                         let app = self.catalog[k].clone();
                         let on = self.hit(Hit::Index(i, app.path.clone()), b);
-                        if on || self.launcher.keyboard && self.selected == i {
+                        if on || list_focus && self.selected == i {
                             s.fill(b, hover);
                         }
-                        if self.launcher.keyboard && self.selected == i {
+                        if list_focus && self.selected == i {
                             s.border(b, t.fg, 1.)
                         }
                         s.image(b.at(7., 3., 30., 30.), self.icon(&app.path));
@@ -504,6 +566,8 @@ impl Bar {
                     s.fill(b, if on { hover } else { tile });
                     if self.launcher.drag_target == Some(i) {
                         s.border(b, t.accent, 3.);
+                    } else if self.launcher.focus == Focus::Tile(i) {
+                        s.border(b, t.fg, 2.);
                     } else if on {
                         s.border(b, if light { 0x8a9aa6 } else { 0x899197 }, 2.);
                     }
@@ -544,13 +608,16 @@ impl Bar {
             (h - 96., "settings", "設定", Hit::Url(menu::SYSTEM_URL)),
             (h - 48., "power", "電源", Hit::Power),
         ];
-        for (y, glyph, label, action) in rows {
+        for (i, (y, glyph, label, action)) in rows.into_iter().enumerate() {
             if y < 0. {
                 continue;
             }
             let b = r(0., y, rail_width, RAIL);
             if self.hit(action, b) {
                 s.fill(b, hover)
+            }
+            if self.launcher.focus == Focus::Rail(i) {
+                s.border(b.inset(1.), t.fg, 1.);
             }
             let size = if glyph == "account" { 20. } else { 16. };
             s.glyph(glyph, b.at(0., 0., RAIL, RAIL).center(size, size), t.fg);
@@ -605,7 +672,13 @@ impl Bar {
             for i in 0..self.launcher.top {
                 let entry = self.launcher.found[i].clone();
                 let b = r(26. + (tw + 8.) * i as f64, 116., tw, 96.);
-                let over = self.hit(entry.action.clone(), b);
+                let over = self.hit(
+                    match &entry.action {
+                        Hit::Launch(p) => Hit::Index(i, p.clone()),
+                        hit => hit.clone(),
+                    },
+                    b,
+                );
                 s.fill(b, if over { hover } else { tile });
                 if self.launcher.keyboard && self.selected == i {
                     s.border(b, t.accent, 2.);
@@ -638,7 +711,13 @@ impl Bar {
                 if b.y + b.h > bottom - 86. {
                     break;
                 }
-                let over = self.hit(entry.action.clone(), b);
+                let over = self.hit(
+                    match &entry.action {
+                        Hit::Launch(p) => Hit::Index(i, p.clone()),
+                        hit => hit.clone(),
+                    },
+                    b,
+                );
                 if over {
                     s.fill(b, hover);
                 }
