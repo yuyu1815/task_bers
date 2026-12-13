@@ -300,3 +300,70 @@ fn overview_scales_and_pages() {
     assert_eq!(view_grid(1440., 810., 55), (5, 3));
     assert_eq!(view_grid(350., 640., 0), (1, 1));
 }
+
+pub fn navigate(
+    cells: &[(Item, Rect)],
+    current: Option<Item>,
+    tray: bool,
+    reverse: bool,
+) -> Option<Item> {
+    let mut targets = cells
+        .iter()
+        .filter_map(|(item, b)| {
+            let visible = if tray {
+                matches!(
+                    item,
+                    Item::Tray
+                        | Item::Network
+                        | Item::Sound
+                        | Item::Language
+                        | Item::Clock
+                        | Item::Actions
+                )
+            } else {
+                matches!(item, Item::App(_) | Item::Overflow)
+            };
+            visible.then_some((*item, b.x + b.y))
+        })
+        .collect::<Vec<_>>();
+    targets.sort_by(|a, b| a.1.total_cmp(&b.1));
+    if reverse {
+        targets.reverse()
+    }
+    if targets.is_empty() {
+        return None;
+    }
+    let i = targets
+        .iter()
+        .position(|(item, _)| Some(*item) == current)
+        .map_or(0, |n| (n + 1) % targets.len());
+    Some(targets[i].0)
+}
+#[test]
+fn focus_follows_screen_order_and_wraps() {
+    for edge in [Edge::Bottom, Edge::Left, Edge::Right, Edge::Top] {
+        let c = Config {
+            edge,
+            ..Default::default()
+        };
+        let slots = items(&c, frame(&c, r(0., 0., 1440., 900.), false), 3);
+        assert_eq!(navigate(&slots, None, false, false), Some(Item::App(0)));
+        assert_eq!(
+            navigate(&slots, Some(Item::App(2)), false, false),
+            Some(Item::App(0))
+        );
+        assert_eq!(
+            navigate(&slots, Some(Item::App(0)), false, true),
+            Some(Item::App(2))
+        );
+        assert_eq!(navigate(&slots, None, true, false), Some(Item::Tray));
+        assert_eq!(
+            navigate(&slots, Some(Item::Tray), true, false),
+            Some(Item::Network)
+        );
+        assert_eq!(
+            navigate(&slots, Some(Item::Tray), true, true),
+            Some(Item::Actions)
+        );
+    }
+}

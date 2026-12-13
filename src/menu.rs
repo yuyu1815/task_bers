@@ -8,7 +8,7 @@ pub use flyout::Menu;
 use flyout::Row;
 use tenbar::{
     layout::Item,
-    model::{App, Edge, Search, WinKey, toggle},
+    model::{App, Edge, Search, Shortcut, WinKey, toggle},
 };
 
 pub const SOUND_URL: &str = "x-apple.systempreferences:com.apple.Sound-Settings.extension";
@@ -31,6 +31,7 @@ pub enum Command {
     Win(WinKey),
     Search(Search),
     Language(String),
+    Chord(Shortcut),
     Delay(u64),
     Pin(String, bool),
     New(String),
@@ -365,12 +366,12 @@ impl Bar {
             .map(|(s, e)| self.row(s, Command::Win(e), c.win_key == e)),
         );
         inputs.push(Row::sep());
-        inputs.push(self.row(
-            "追加の ⌘ ショートカット",
-            Command::Action(Hit::Toggle(Combos)),
-            c.win_combos,
-        ));
-        inputs.push(Row::new("⌘ + 1〜0 / D / T / B / S / I / A", 0, false));
+        let mut chords = vec![Row::new("選択したキーだけを使用", 0, false)];
+        chords.extend(
+            Shortcut::ALL
+                .into_iter()
+                .map(|s| self.row(s.label(), Command::Chord(s), c.shortcuts.contains(&s))),
+        );
         if !self.failed_keys.is_empty() {
             inputs.push(Row::new(
                 format!("競合あり • {} 件", self.failed_keys.len()),
@@ -401,6 +402,7 @@ impl Bar {
             Row::group("検索", search),
             Row::group("プレビュー", preview),
             Row::group("Windows キー", inputs),
+            Row::group("ショートカット", chords),
             Row::group("画面上の位置", edges),
             Row::group("ディスプレイ", displays),
             Row::sep(),
@@ -448,22 +450,8 @@ impl Bar {
             Seconds => &mut c.seconds,
             View => &mut c.show_view,
             Lock => &mut c.locked,
-            Combos => &mut c.win_combos,
         };
-        if k == Combos
-            && !*flag
-            && !mac::confirm(
-                "追加のショートカットを有効にしますか？",
-                "⌘ + 1〜0、D、T、B、S、I、A を TenBar が優先します。全選択・保存・タブ操作など、通常のアプリのショートカットと競合します。",
-                "有効にする",
-            )
-        {
-            return;
-        }
         *flag = !*flag;
-        if k == Combos {
-            self.failed_keys = keys::register(*flag)
-        }
         self.save();
     }
     pub fn command(&mut self, command: Command) {
@@ -478,6 +466,22 @@ impl Bar {
             }
             Delay(n) => self.config.delay_ms = n,
             Search(s) => self.config.search = s,
+            Chord(choice) => {
+                let shortcuts = &mut self.config.shortcuts;
+                if let Some(i) = shortcuts.iter().position(|s| *s == choice) {
+                    shortcuts.remove(i);
+                } else {
+                    if !mac::confirm(
+                        choice.label(),
+                        "有効にすると、同じキーを使う macOS や他のアプリの操作より TenBar が優先される場合があります。",
+                        "有効にする",
+                    ) {
+                        return;
+                    }
+                    shortcuts.push(choice);
+                }
+                self.failed_keys = keys::register(shortcuts);
+            }
             Language(id) => {
                 if !crate::status::Input::select(&id) {
                     self.message("入力ソースを切り替えられませんでした")

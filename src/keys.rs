@@ -7,7 +7,7 @@ use std::{
     ptr::{null, null_mut},
     time::Duration,
 };
-use tenbar::model::{SingleWin, WinKey};
+use tenbar::model::{Shortcut, SingleWin, WinKey};
 
 type Ptr = *mut c_void;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,9 @@ pub enum Key {
     Start,
     Desktop,
     Number(usize, bool),
+    Jump(usize),
+    Last(usize),
+    Quick,
     Step(bool),
     Tray,
     Search,
@@ -205,7 +208,7 @@ pub fn listen(side: WinKey) -> bool {
         true
     })
 }
-pub fn register(extra: bool) -> Vec<Key> {
+pub fn register(extra: &[Shortcut]) -> Vec<Key> {
     HOOK.with_borrow_mut(|hook| unsafe {
         for (handle, _) in hook.keys.drain(..) {
             UnregisterEventHotKey(handle);
@@ -225,27 +228,38 @@ pub fn register(extra: bool) -> Vec<Key> {
             }
         };
         add(53, 4096, Key::Start); // Ctrl+Esc
-        if extra {
-            const CMD: u32 = 256;
-            const SHIFT: u32 = 512;
-            for (i, code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
-                .into_iter()
-                .enumerate()
-            {
-                add(code, CMD, Key::Number(i, false));
-                add(code, CMD | SHIFT, Key::Number(i, true));
+        const CMD: u32 = 256;
+        const SHIFT: u32 = 512;
+        const OPTION: u32 = 2048;
+        const CTRL: u32 = 4096;
+        for shortcut in Shortcut::ALL.into_iter().filter(|s| extra.contains(s)) {
+            use Shortcut::*;
+            match shortcut {
+                Numbers | New | Last | Jump => {
+                    for (i, code) in [18, 19, 20, 21, 23, 22, 26, 28, 25, 29]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let (mods, key) = match shortcut {
+                            New => (SHIFT, Key::Number(i, true)),
+                            Last => (CTRL, Key::Last(i)),
+                            Jump => (OPTION, Key::Jump(i)),
+                            _ => (0, Key::Number(i, false)),
+                        };
+                        add(code, CMD | mods, key)
+                    }
+                }
+                Desktop => add(2, CMD, Key::Desktop),
+                Apps => {
+                    add(17, CMD, Key::Step(false));
+                    add(17, CMD | SHIFT, Key::Step(true));
+                }
+                Tray => add(11, CMD, Key::Tray),
+                Find => add(1, CMD, Key::Search),
+                Settings => add(34, CMD, Key::Settings),
+                Actions => add(0, CMD, Key::Actions),
+                Quick => add(7, CMD, Key::Quick),
             }
-            for (code, key) in [
-                (2, Key::Desktop),
-                (17, Key::Step(false)),
-                (11, Key::Tray),
-                (1, Key::Search),
-                (34, Key::Settings),
-                (0, Key::Actions),
-            ] {
-                add(code, CMD, key);
-            }
-            add(17, CMD | SHIFT, Key::Step(true));
         }
         failed
     })

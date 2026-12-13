@@ -170,6 +170,9 @@ impl Bar {
                     }
                 }
             }
+            if self.fly == Fly::Navigate && self.anchor == Some(item) {
+                s.border(b.inset(1.), t.fg, 1.);
+            }
         }
         s
     }
@@ -279,17 +282,9 @@ impl Bar {
                 }
             }
             Fly::View => self.view_scene(&mut s, &t, w, h),
-            Fly::Overflow | Fly::Navigate => {
-                s.heading(
-                    r(18., 5., w - 36., 38.),
-                    if self.fly == Fly::Overflow {
-                        "その他のアプリ"
-                    } else {
-                        "タスク バー"
-                    },
-                    t.fg,
-                    15.,
-                );
+            Fly::Navigate => return,
+            Fly::Overflow => {
+                s.heading(r(18., 5., w - 36., 38.), "その他のアプリ", t.fg, 15.);
                 self.list_scene(&mut s, &t, r(8., 44., w - 16., 42.));
                 self.pager(&mut s, &t, w, h, self.results.len());
             }

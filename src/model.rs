@@ -32,6 +32,50 @@ pub enum WinKey {
     Off,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Numbers,
+    New,
+    Last,
+    Jump,
+    Desktop,
+    Apps,
+    Tray,
+    Find,
+    Settings,
+    Actions,
+    Quick,
+}
+impl Shortcut {
+    pub const ALL: [Self; 11] = [
+        Self::Numbers,
+        Self::New,
+        Self::Last,
+        Self::Jump,
+        Self::Desktop,
+        Self::Apps,
+        Self::Tray,
+        Self::Find,
+        Self::Settings,
+        Self::Actions,
+        Self::Quick,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Numbers => "⌘ ＋ 数字　固定アプリ",
+            Self::New => "⌘ ⇧ ＋ 数字　新規起動",
+            Self::Last => "⌘ Ctrl ＋ 数字　直前の窓",
+            Self::Jump => "⌘ ⌥ ＋ 数字　右クリック",
+            Self::Desktop => "⌘ ＋ D　デスクトップ",
+            Self::Apps => "⌘ ＋ T　アプリを順送り",
+            Self::Tray => "⌘ ＋ B　通知領域に移動",
+            Self::Find => "⌘ ＋ S　検索",
+            Self::Settings => "⌘ ＋ I　システム設定",
+            Self::Actions => "⌘ ＋ A　アクション センター",
+            Self::Quick => "⌘ ＋ X　スタートのメニュー",
+        }
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
@@ -50,7 +94,9 @@ pub struct Config {
     pub peek: bool,
     pub delay_ms: u64,
     pub win_key: WinKey,
+    #[serde(skip_serializing)]
     pub win_combos: bool,
+    pub shortcuts: Vec<Shortcut>,
     pub seconds: bool,
     pub locked: bool,
 }
@@ -90,6 +136,7 @@ impl Default for Config {
             delay_ms: 380,
             win_key: WinKey::Both,
             win_combos: false,
+            shortcuts: vec![],
             seconds: false,
             locked: true,
         }
@@ -103,6 +150,14 @@ impl Config {
             list.retain(|x| {
                 x.ends_with(".app") && Path::new(x).is_absolute() && seen.insert(x.clone())
             });
+        }
+        if c.win_combos {
+            // Keep exactly the shortcuts the user enabled in 0.1.
+            c.shortcuts = Shortcut::ALL
+                .into_iter()
+                .filter(|s| !matches!(s, Shortcut::Jump | Shortcut::Last | Shortcut::Quick))
+                .collect();
+            c.win_combos = false;
         }
         c.delay_ms = c.delay_ms.clamp(100, 2000);
         Ok(c)
@@ -385,4 +440,21 @@ mod edge_cases {
         assert!(Config::load(&file).is_err());
         fs::remove_file(file).unwrap();
     }
+}
+
+#[test]
+fn migrate_only_the_previous_shortcuts() {
+    let file =
+        std::env::temp_dir().join(format!("tenbar-prev-shortcuts-{}.json", std::process::id()));
+    for enabled in [false, true] {
+        std::fs::write(&file, format!(r#"{{"win_combos": {enabled}}}"#)).unwrap();
+        let old = Config::load(&file).unwrap();
+        assert_eq!(old.shortcuts.contains(&Shortcut::Apps), enabled);
+        assert_eq!(old.shortcuts.contains(&Shortcut::Numbers), enabled);
+        assert!(!old.shortcuts.contains(&Shortcut::Quick));
+        assert!(!old.shortcuts.contains(&Shortcut::Jump));
+        old.save(&file).unwrap();
+        assert_eq!(Config::load(&file).unwrap(), old);
+    }
+    std::fs::remove_file(file).unwrap();
 }

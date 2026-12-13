@@ -83,7 +83,6 @@ pub enum OptionKey {
     Seconds,
     View,
     Lock,
-    Combos,
 }
 #[derive(Clone)]
 pub struct Card {
@@ -273,7 +272,7 @@ impl Bar {
         self.full = self.config.hide_fullscreen && full;
         self.window_counts = counts;
         self.have_keys = keys::listen(self.config.win_key);
-        self.failed_keys = keys::register(self.config.win_combos);
+        self.failed_keys = keys::register(&self.config.shortcuts);
         self.draw_bar();
         self.note_active(self.active);
         self.bar.show(false);
@@ -330,6 +329,9 @@ impl Bar {
         if self.fly != Fly::None {
             if matches!(self.fly, Fly::Start | Fly::Search) {
                 self.end_editor();
+            }
+            if self.fly == Fly::Navigate && !self.demo {
+                self.bar.finish_editing()
             }
             if self.fly == Fly::Jump {
                 self.menu.reset();
@@ -428,17 +430,14 @@ impl Bar {
                 self.collect_cards();
                 (self.screen.w, self.screen.h)
             }
-            Fly::Overflow | Fly::Navigate => {
-                self.results = if fly == Fly::Overflow {
-                    let count = self
-                        .cells
-                        .iter()
-                        .filter(|(i, _)| matches!(i, Item::App(_)))
-                        .count();
-                    self.apps.iter().skip(count).cloned().collect()
-                } else {
-                    self.apps.clone()
-                };
+            Fly::Navigate => return,
+            Fly::Overflow => {
+                let count = self
+                    .cells
+                    .iter()
+                    .filter(|(i, _)| matches!(i, Item::App(_)))
+                    .count();
+                self.results = self.apps.iter().skip(count).cloned().collect();
                 (332., 74. + (self.results.len().clamp(1, 10) as f64) * 42.)
             }
         };
@@ -745,7 +744,7 @@ impl Bar {
     fn menu_focused(&self) -> bool {
         self.pop.key()
             || self.menu.has_focus()
-            || (matches!(self.fly, Fly::Start | Fly::Search) && self.bar.key())
+            || (matches!(self.fly, Fly::Start | Fly::Search | Fly::Navigate) && self.bar.key())
     }
     fn tick(&mut self) {
         let now = Instant::now();
@@ -753,7 +752,7 @@ impl Bar {
         let b = self.bar.frame;
         let p = self.pop.frame;
         let inside = b.contains(x, y);
-        let in_pop = self.fly != Fly::None && p.contains(x, y);
+        let in_pop = !matches!(self.fly, Fly::None | Fly::Navigate) && p.contains(x, y);
         let idle = !inside && self.fly == Fly::None && self.down.is_none();
         if (idle || self.idle != idle)
             && let Some(timer) = &self.timer
@@ -902,6 +901,9 @@ impl Bar {
             }
             self.active = front;
             if changed && self.down.is_none() {
+                if self.fly == Fly::Navigate {
+                    self.dismiss();
+                }
                 self.regroup();
                 if matches!(self.fly, Fly::Preview | Fly::View)
                     && self
@@ -1009,7 +1011,55 @@ impl Bar {
         }
         self.draw_popup();
     }
+    fn navigate(&mut self, tray: bool, reverse: bool) {
+        if self.fly != Fly::Navigate {
+            self.dismiss();
+            if self.hidden {
+                self.hidden = false;
+                self.layout()
+            }
+        }
+        if let Some(i) = layout::navigate(&self.cells, self.anchor, tray, reverse) {
+            self.fly = Fly::Navigate;
+            self.anchor = Some(i);
+            self.opened = Instant::now();
+            self.draw_bar();
+            if !self.demo {
+                self.bar.show(true)
+            }
+        }
+    }
+    fn navigation_key(&mut self, code: u16) {
+        let Some(item) = self.anchor else {
+            self.dismiss();
+            return;
+        };
+        let tray = !matches!(item, Item::App(_) | Item::Overflow);
+        match code {
+            53 => self.dismiss(),
+            123 | 126 => self.navigate(tray, true),
+            124 | 125 => self.navigate(tray, false),
+            48 => self.navigate(!tray, false),
+            36 | 76 | 49 => {
+                self.dismiss();
+                self.activate_item(item, false, false)
+            }
+            109 | 110 => {
+                if let Item::App(i) = item
+                    && let Some(app) = self.apps.get(i).cloned()
+                {
+                    self.app_menu(app, None)
+                }
+            }
+            _ => {}
+        }
+    }
     fn keyboard(&mut self, code: u16) {
+        if self.fly == Fly::Navigate {
+            self.navigation_key(code);
+            return;
+        }
+
         if self.fly == Fly::Jump {
             self.menu_key(code);
             return;
@@ -1055,19 +1105,30 @@ impl Bar {
                     self.app_click(i, new, true)
                 }
             }
-            Key::Step(reverse) => {
-                if self.fly != Fly::Navigate {
-                    self.switch(Fly::Navigate, Item::Start);
-                    if reverse {
-                        self.step(true)
-                    }
-                } else {
-                    self.step(reverse)
+            Key::Step(reverse) => self.navigate(false, reverse),
+            Key::Jump(i) => {
+                if i < self.config.pins.len()
+                    && let Some(a) = self.apps.get(i).cloned()
+                {
+                    self.app_menu(a, None)
                 }
             }
+            Key::Last(i) => {
+                if i < self.config.pins.len()
+                    && let Some(a) = self.apps.get(i).cloned()
+                {
+                    self.dismiss();
+                    if let Some(c) = self.cards_for(&a).first() {
+                        self.raise(c)
+                    } else {
+                        self.action(Hit::Launch(a.path), false)
+                    }
+                }
+            }
+            Key::Quick => self.start_menu(),
             Key::Desktop => self.desktop(),
-            Key::Settings => self.settings_menu(),
-            Key::Tray => self.activate_item(Item::Tray, false, false),
+            Key::Settings => self.action(Hit::Url(crate::menu::SYSTEM_URL), false),
+            Key::Tray => self.navigate(true, false),
             Key::Actions => self.activate_item(Item::Actions, false, false),
         }
     }
@@ -1317,12 +1378,9 @@ impl Bar {
                     Fly::Start if x >= tenbar::launcher::GRID => {
                         self.action(Hit::Tiles(step), false)
                     }
-                    Fly::Start
-                    | Fly::Search
-                    | Fly::Overflow
-                    | Fly::View
-                    | Fly::Preview
-                    | Fly::Navigate => self.scroll(step),
+                    Fly::Start | Fly::Search | Fly::Overflow | Fly::View | Fly::Preview => {
+                        self.scroll(step)
+                    }
                     _ => {}
                 }
             }
@@ -1484,6 +1542,15 @@ pub fn snapshots() {
     bar.note_active(102);
     bar.note_active(100);
     bar.bar.snapshot("target/shots/bar.png");
+    bar.key(Key::Step(false));
+    assert_eq!(bar.anchor, Some(Item::App(0)));
+    bar.keyboard(124);
+    assert_eq!(bar.anchor, Some(Item::App(1)));
+    bar.bar.snapshot("target/shots/keyboard.png");
+    bar.key(Key::Tray);
+    assert_eq!(bar.anchor, Some(Item::Tray));
+    bar.keyboard(53);
+    assert_eq!(bar.fly, Fly::None);
     for (name, fly, item) in [
         ("start", Fly::Start, Item::Start),
         ("discover", Fly::Search, Item::Search),
