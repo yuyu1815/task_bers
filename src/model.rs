@@ -1,0 +1,296 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, fs, io, path::Path, time::Duration};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Copy)]
+pub enum Edge {
+    #[default]
+    Bottom,
+    Left,
+    Top,
+    Right,
+}
+impl Edge {
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Copy)]
+pub enum Search {
+    #[default]
+    Box,
+    Icon,
+    Off,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Copy)]
+pub enum WinKey {
+    #[default]
+    Both,
+    Left,
+    Right,
+    Off,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Config {
+    pub pins: Vec<String>,
+    pub tiles: Vec<String>,
+    pub edge: Edge,
+    pub display: u32,
+    pub search: Search,
+    pub small: bool,
+    pub auto_hide: bool,
+    pub show_view: bool,
+    pub light: bool,
+    pub labels: bool,
+    pub previews: bool,
+    pub delay_ms: u64,
+    pub win_key: WinKey,
+    pub win_combos: bool,
+    pub seconds: bool,
+    pub locked: bool,
+}
+impl Default for Config {
+    fn default() -> Self {
+        let pins = [
+            "/Applications/Safari.app",
+            "/System/Applications/Mail.app",
+            "/System/Applications/Notes.app",
+            "/System/Applications/Calendar.app",
+        ]
+        .into_iter()
+        .filter(|p| Path::new(p).exists())
+        .map(String::from)
+        .collect::<Vec<_>>();
+        let mut tiles = pins.clone();
+        tiles.extend(
+            ["Calculator", "Music", "Photos", "App Store", "Maps"]
+                .map(|s| format!("/System/Applications/{s}.app"))
+                .into_iter()
+                .filter(|p| Path::new(p).exists()),
+        );
+        Self {
+            pins,
+            tiles,
+            edge: Edge::Bottom,
+            display: 0,
+            search: Search::Box,
+            small: false,
+            auto_hide: false,
+            show_view: true,
+            light: false,
+            labels: false,
+            previews: true,
+            delay_ms: 380,
+            win_key: WinKey::Both,
+            win_combos: false,
+            seconds: false,
+            locked: true,
+        }
+    }
+}
+impl Config {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let mut c: Self = serde_json::from_slice(&fs::read(path)?)?;
+        for list in [&mut c.pins, &mut c.tiles] {
+            let mut seen = HashSet::new();
+            list.retain(|x| {
+                x.ends_with(".app") && Path::new(x).is_absolute() && seen.insert(x.clone())
+            });
+        }
+        c.delay_ms = c.delay_ms.clamp(100, 2000);
+        Ok(c)
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        let tmp = path.with_extension("tmp");
+        let data = serde_json::to_vec_pretty(self)?;
+        use std::io::Write;
+        let mut out = fs::File::create(&tmp)?;
+        out.write_all(&data)?;
+        out.sync_all()?;
+        fs::rename(tmp, path)
+    }
+    pub fn reorder(&mut self, path: String, index: usize) {
+        self.pins.retain(|p| *p != path);
+        self.pins.insert(index.min(self.pins.len()), path);
+    }
+}
+
+pub fn toggle(list: &mut Vec<String>, path: &str) {
+    if let Some(idx) = list.iter().position(|p| p == path) {
+        list.remove(idx);
+    } else {
+        list.push(path.to_string());
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub path: String,
+    pub name: String,
+    pub pid: i32,
+    pub hidden: bool,
+}
+impl App {
+    pub fn new(path: String, name: String) -> Self {
+        Self {
+            path,
+            name,
+            pid: 0,
+            hidden: false,
+        }
+    }
+    pub fn running(&self) -> bool {
+        self.pid > 0
+    }
+}
+pub fn grouped(pins: &[String], running: &[App], catalog: &[App]) -> Vec<App> {
+    let mut result = vec![];
+    for p in pins {
+        if let Some(a) = running.iter().chain(catalog).find(|a| a.path == *p) {
+            result.push(a.clone());
+        } else {
+            let name = Path::new(p)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            result.push(App::new(p.clone(), name));
+        }
+    }
+    for app in running {
+        if !result.iter().any(|a| a.path == app.path) {
+            result.push(app.clone())
+        }
+    }
+    result
+}
+
+pub fn search(catalog: &[App], raw: &str) -> Vec<App> {
+    let query = raw.trim().to_lowercase();
+    if query.is_empty() {
+        return catalog.to_vec();
+    }
+    let mut results = Vec::new();
+    for a in catalog {
+        let name = a.name.to_lowercase();
+        let english = Path::new(&a.path)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        let score = [&name, &english]
+            .into_iter()
+            .map(|n| {
+                if n == &query {
+                    0
+                } else if n.starts_with(&query) {
+                    1
+                } else if n.contains(&query) {
+                    2
+                } else {
+                    3
+                }
+            })
+            .min()
+            .unwrap();
+        if score < 3 {
+            results.push((score, a.clone()));
+        }
+    }
+    results.sort_by_key(|x| x.0);
+    results.into_iter().map(|x| x.1).collect()
+}
+
+/// A standalone modifier produces exactly one toggle, on release. Keycodes
+/// outside these two modifiers are never stored.
+#[derive(Default)]
+pub struct SingleWin {
+    candidate: Option<(u16, Duration)>,
+}
+impl SingleWin {
+    pub fn cancel(&mut self) {
+        self.candidate = None
+    }
+    pub fn flags(
+        &mut self,
+        side: WinKey,
+        code: u16,
+        command_down: bool,
+        other: bool,
+        time: Duration,
+    ) -> bool {
+        let valid = matches!(
+            (side, code),
+            (WinKey::Both, 54 | 55) | (WinKey::Left, 55) | (WinKey::Right, 54)
+        );
+        let old = self.candidate.take();
+        if !valid || other {
+            return false;
+        }
+        if command_down {
+            if old.is_none() {
+                self.candidate = Some((code, time));
+            }
+            false
+        } else {
+            old.is_some_and(|(key, at)| {
+                key == code && time.saturating_sub(at) < Duration::from_millis(900)
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tap_or_chord() {
+        let mut w = SingleWin::default();
+        let mut f = |code, down, other, ms| {
+            w.flags(WinKey::Both, code, down, other, Duration::from_millis(ms))
+        };
+        assert!(!f(55, true, false, 10));
+        assert!(f(55, false, false, 50));
+        assert!(!f(55, false, false, 55));
+        assert!(!f(54, true, false, 90));
+        assert!(!f(54, false, false, 1500));
+        assert!(!f(55, true, false, 2000));
+        assert!(!f(56, true, true, 2010));
+        assert!(!f(55, false, false, 2100));
+        w.flags(WinKey::Both, 54, true, false, Duration::ZERO);
+        w.cancel();
+        assert!(!w.flags(WinKey::Both, 54, false, false, Duration::from_millis(50)));
+        assert!(!w.flags(WinKey::Left, 54, true, false, Duration::ZERO));
+        assert!(!w.flags(WinKey::Left, 54, false, false, Duration::ZERO));
+    }
+    #[test]
+    fn pin_order_and_save() {
+        let mut c = Config {
+            pins: vec!["/A.app".into(), "/B.app".into()],
+            ..Config::default()
+        };
+        c.reorder("/A.app".into(), 1);
+        c.reorder("/C.app".into(), 20);
+        assert_eq!(c.pins, ["/B.app", "/A.app", "/C.app"]);
+        let file = std::env::temp_dir().join(format!("tenbar-test-{}.json", std::process::id()));
+        c.save(&file).unwrap();
+        assert_eq!(Config::load(&file).unwrap(), c);
+        fs::remove_file(file).unwrap();
+    }
+    #[test]
+    fn search_and_group() {
+        let mut list = vec![
+            App::new("/A.app".into(), "My Mail".into()),
+            App::new("/Mail.app".into(), "メール".into()),
+        ];
+        assert_eq!(search(&list, "mail")[0].name, "メール");
+        assert_eq!(search(&list, " メー ").len(), 1);
+        list[1].pid = 123;
+        let g = grouped(&["/Mail.app".into()], &list, &[]);
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].pid, 123);
+    }
+}

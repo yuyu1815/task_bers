@@ -1,0 +1,218 @@
+use crate::model::{Config, Edge};
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+pub fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x, y, w, h }
+}
+impl Rect {
+    pub fn contains(self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+    pub fn inset(self, d: f64) -> Self {
+        r(self.x + d, self.y + d, self.w - 2. * d, self.h - 2. * d)
+    }
+    pub fn center(self, w: f64, h: f64) -> Self {
+        r(
+            self.x + ((self.w - w) / 2.).floor(),
+            self.y + ((self.h - h) / 2.).floor(),
+            w,
+            h,
+        )
+    }
+    pub fn at(self, x: f64, y: f64, w: f64, h: f64) -> Self {
+        r(self.x + x, self.y + y, w, h)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Item {
+    Start,
+    Search,
+    View,
+    App(usize),
+    Overflow,
+    Tray,
+    Sound,
+    Clock,
+    Actions,
+    Desktop,
+}
+pub fn thickness(c: &Config) -> f64 {
+    if c.edge.vertical() {
+        if c.small { 50. } else { 64. }
+    } else if c.small {
+        30.
+    } else {
+        40.
+    }
+}
+/// Screen coordinates here are AppKit's (bottom-left), item coordinates are flipped.
+pub fn frame(c: &Config, s: Rect, hidden: bool) -> Rect {
+    let t = thickness(c);
+    let d = if hidden { 2. } else { t };
+    match c.edge {
+        Edge::Bottom => r(s.x, s.y + d - t, s.w, t),
+        Edge::Top => r(s.x, s.y + s.h - d, s.w, t),
+        Edge::Right => r(s.x + s.w - d, s.y, t, s.h),
+        Edge::Left => r(s.x + d - t, s.y, t, s.h),
+    }
+}
+pub fn popup(
+    edge: Edge,
+    bar: Rect,
+    screen: Rect,
+    anchor: Rect,
+    w: f64,
+    h: f64,
+    start: bool,
+) -> Rect {
+    let x = if start {
+        bar.x
+    } else {
+        bar.x + anchor.x + (anchor.w - w) / 2.
+    };
+    let y = if start {
+        bar.y + bar.h - h
+    } else {
+        bar.y + bar.h - anchor.y - (anchor.h + h) / 2.
+    };
+    let (x, y) = match edge {
+        Edge::Bottom => (x, bar.y + bar.h),
+        Edge::Top => (x, bar.y - h),
+        Edge::Left => (bar.x + bar.w, y),
+        Edge::Right => (bar.x - w, y),
+    };
+    r(
+        x.round().min(screen.x + screen.w - w).max(screen.x),
+        y.round().min(screen.y + screen.h - h).max(screen.y),
+        w,
+        h,
+    )
+}
+
+pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
+    use Item::*;
+    let v = c.edge.vertical();
+    let len = if v { bar.h } else { bar.w };
+    let cell = if v {
+        40.
+    } else if c.small {
+        42.
+    } else {
+        50.
+    };
+    let slot = |a, b| {
+        if v {
+            r(0., a, bar.w, b)
+        } else {
+            r(a, 0., b, bar.h)
+        }
+    };
+    let mut result = Vec::new();
+    let mut end = len;
+    let mut back = |item, size| {
+        end -= size;
+        result.push((item, slot(end, size)))
+    };
+    back(Desktop, 7.);
+    if len >= 480. {
+        back(Actions, if v { 34. } else { 46. })
+    }
+    back(
+        Clock,
+        if v {
+            48.
+        } else if c.small {
+            72.
+        } else {
+            90.
+        },
+    );
+    if len >= 540. {
+        back(Sound, if v { 32. } else { 30. })
+    }
+    back(Tray, 30.);
+    let mut x = 0.;
+    let mut add = |item, size| {
+        result.push((item, slot(x, size)));
+        x += size
+    };
+    add(Start, if v { 44. } else { 48. });
+    if c.search != crate::model::Search::Off && len >= 380. {
+        add(
+            Search,
+            if c.search == crate::model::Search::Box && !v && !c.small && len >= 900. {
+                284.
+            } else {
+                44.
+            },
+        );
+    }
+    if c.show_view && len >= 580. {
+        add(View, if v { 40. } else { 48. });
+    }
+    let width = if c.labels && !v {
+        ((end - x) / count.max(1) as f64).floor().clamp(104., 176.)
+    } else {
+        cell
+    };
+    let over = width * count as f64 > end - x;
+    let limit = end - if over { 32. } else { 0. };
+    for i in 0..count {
+        if x + width > limit {
+            break;
+        }
+        result.push((App(i), slot(x, width)));
+        x += width;
+    }
+    if over {
+        result.push((Overflow, slot(x, 32.)))
+    }
+    result
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layout_fits() {
+        for len in [320., 400., 600., 768., 900., 1024., 1920., 2560.] {
+            for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+                for labels in [false, true] {
+                    let screen = r(-len, 80., len, len);
+                    let c = Config {
+                        edge,
+                        labels,
+                        ..Config::default()
+                    };
+                    let bar = frame(&c, screen, false);
+                    for n in [0, 1, 5, 50, 200] {
+                        let cells = items(&c, bar, n);
+                        for (i, (_, a)) in cells.iter().enumerate() {
+                            assert!(
+                                a.x >= 0. && a.y >= 0. && a.x + a.w <= bar.w && a.y + a.h <= bar.h
+                            );
+                            assert!(
+                                cells
+                                    .iter()
+                                    .skip(i + 1)
+                                    .all(|(_, b)| !b.contains(a.x, a.y) && !a.contains(b.x, b.y))
+                            );
+                            let p = popup(edge, bar, screen, *a, 220., 200., false);
+                            assert!(
+                                p.x >= screen.x
+                                    && p.y >= screen.y
+                                    && p.x + p.w <= 0.
+                                    && p.y + p.h <= screen.y + len
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
