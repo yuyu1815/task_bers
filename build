@@ -1,0 +1,66 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source scripts/cache.sh
+reserve=${TENBAR_FREE_MIB:-3072}
+[[ "$reserve" =~ ^[0-9]+$ ]] || { echo "TENBAR_FREE_MIB must be a number" >&2; exit 2; }
+mode=${1:-release}
+case "$mode" in release|install|check|clean) ;; *) echo "usage: ./build [release|install|check|clean]" >&2; exit 2;; esac
+mkdir -p .work
+# macOS shlock uses the PID to recover a stale lock on the next build.
+if ! /usr/bin/shlock -p "$$" -f "$PWD/.work/build.lock"; then
+    echo "Another TenBar build is running." >&2
+    exit 1
+fi
+trap 'rm -f .work/build.lock' EXIT
+export CARGO_TARGET_DIR="$PWD/target"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+if [[ $mode == clean ]]; then clean_local; exit; fi
+check_space
+run_cargo() {
+    if [[ $mode == check ]]; then
+        cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked &&
+        cargo run --locked -- --snapshots
+    else
+        cargo build --release --locked
+    fi
+}
+if ! run_cargo 2>&1 | tee .work/build.log; then
+    if low_space || grep -Eiq 'No space left on device|os error 28|ENOSPC' .work/build.log; then
+        echo "Retrying once after cleaning TenBar artifacts." >&2
+        clean_local
+        check_space
+        if ! run_cargo; then
+            if low_space; then clean_local; fi
+            exit 1
+        fi
+    else
+        exit 1
+    fi
+fi
+if [[ $mode != check ]]; then
+    ./scripts/package.sh
+    if [[ $mode == install ]]; then
+        destination="$HOME/Applications/TenBar.app"
+        mkdir -p "$HOME/Applications"
+        if [[ -e "$destination" || -L "$destination" ]]; then
+            if [[ -L "$destination" ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$destination/Contents/Info.plist")" != dev.yuyu1815.TenBar ]]; then
+                echo "Refusing to replace an unrelated app." >&2; exit 1
+            fi
+            if pgrep -x TenBar >/dev/null; then
+                echo "Quit TenBar before updating." >&2; exit 1
+            fi
+        fi
+        next=$(mktemp -d "$HOME/Applications/.tenbar.XXXXXXXX")
+        ditto dist/TenBar.app "$next/TenBar.app"
+        codesign --verify --strict "$next/TenBar.app"
+        if [[ -d "$destination" ]]; then mv "$destination" "$next/previous.app"; fi
+        if ! mv "$next/TenBar.app" "$destination"; then
+            if [[ -d "$next/previous.app" ]]; then mv "$next/previous.app" "$destination"; fi
+            exit 1
+        fi
+        rm -rf "$next"
+        echo "Installed $destination"
+    fi
+fi
+if low_space; then clean_local; fi

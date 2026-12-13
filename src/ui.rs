@@ -41,6 +41,7 @@ pub enum Hit {
     Settings,
     Power,
     Page(i32),
+    Tiles(i32),
     Month(i32),
     Today,
     Toggle(OptionKey),
@@ -103,6 +104,7 @@ pub struct Bar {
     pub selected: usize,
     pub offset: usize,
     pub month: i32,
+    pub tile_page: usize,
     pub menu_commands: Vec<Command>,
     pub have_keys: bool,
     pub ax: bool,
@@ -182,6 +184,7 @@ impl Bar {
             selected: 0,
             offset: 0,
             month: 0,
+            tile_page: 0,
             menu_commands: vec![],
             have_keys: false,
             ax: !demo && windows::trusted(),
@@ -308,6 +311,7 @@ impl Bar {
         self.offset = 0;
         self.selected = 0;
         self.month = 0;
+        self.tile_page = 0;
         self.opened = Instant::now();
         let (w, h) = match fly {
             Fly::None => return,
@@ -789,10 +793,10 @@ impl Bar {
             Hit::Launch(path) => {
                 self.dismiss();
                 let app = self.running.iter().find(|a| a.path == path);
-                let ok = if new || app.is_none() {
-                    mac::launch(&path, new)
+                let ok = if !new && let Some(app) = app {
+                    mac::activate(app)
                 } else {
-                    mac::activate(app.unwrap())
+                    mac::launch(&path, new)
                 };
                 if !ok {
                     self.message("アプリを開けませんでした")
@@ -819,6 +823,16 @@ impl Bar {
             }
             Hit::Settings => self.settings_menu(),
             Hit::Power => self.power_menu(),
+            Hit::Tiles(n) => {
+                let step = ((self.pop.frame.w - 328.) / 3.).floor().max(1.);
+                let capacity = (((self.pop.frame.h - 96.) / step).floor() as usize).max(1) * 3;
+                let pages = self.config.tiles.len().div_ceil(capacity);
+                self.tile_page = self
+                    .tile_page
+                    .saturating_add_signed(n as isize)
+                    .min(pages.saturating_sub(1));
+                self.draw_popup()
+            }
             Hit::Page(n) => self.scroll(n * self.rows() as i32),
             Hit::Month(n) => {
                 self.month = (self.month + n).clamp(-1200, 1200);
@@ -939,6 +953,9 @@ impl Bar {
                 let step = if d > 0. { -1 } else { 1 };
                 match self.fly {
                     Fly::Calendar => self.action(Hit::Month(step), false),
+                    Fly::Start if x >= 310. && self.query.is_empty() => {
+                        self.action(Hit::Tiles(step), false)
+                    }
                     Fly::Start | Fly::Overflow | Fly::View | Fly::Preview | Fly::Navigate => {
                         self.scroll(step)
                     }

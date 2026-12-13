@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>TenBar</string>
+    <key>CFBundleIdentifier</key><string>dev.yuyu1815.TenBar</string>
+    <key>CFBundleName</key><string>TenBar</string>
+    <key>CFBundleDisplayName</key><string>TenBar</string>
+    <key>CFBundleIconFile</key><string>TenBar.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>LSUIElement</key><true/>
+    <key>NSAccessibilityUsageDescription</key><string>ウィンドウの切り替え、最小化、閉じる操作と Windows キー単押しに使用します。</string>
+    <key>NSInputMonitoringUsageDescription</key><string>⌘ の単押しでスタートを開きます。文字入力を保存しません。</string>
+    <key>NSScreenCaptureUsageDescription</key><string>カーソルを合わせたアプリのウィンドウをサムネイルで表示します。</string>
+</dict>
+</plist>

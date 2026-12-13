@@ -339,7 +339,32 @@ impl Bar {
             s.text(r(x, 50., w - x - 12., 32.), "ピン留め済み", t.fg, 13.);
             let step = ((w - x - 18.) / 3.).floor();
             let size = step - 4.;
-            for (i, path) in self.config.tiles.clone().into_iter().enumerate() {
+            let capacity = (((h - 96.) / step).floor() as usize).max(1) * 3;
+            let pages = self.config.tiles.len().div_ceil(capacity);
+            if pages > 1 {
+                s.center(
+                    r(w - 140., 50., 58., 30.),
+                    format!("{} / {}", self.tile_page + 1, pages),
+                    t.hint,
+                    12.,
+                );
+                for (x, d, icon) in [(w - 78., -1, "tray"), (w - 48., 1, "down")] {
+                    let b = r(x, 50., 28., 30.);
+                    if self.hit(Hit::Tiles(d), b) {
+                        s.fill(b, t.hover)
+                    }
+                    s.glyph(icon, b.center(13., 13.), t.fg);
+                }
+            }
+            for (i, path) in self
+                .config
+                .tiles
+                .clone()
+                .into_iter()
+                .skip(self.tile_page * capacity)
+                .take(capacity)
+                .enumerate()
+            {
                 let b = r(
                     x + (i % 3) as f64 * step,
                     86. + (i / 3) as f64 * step,
