@@ -104,7 +104,7 @@ pub fn icon(path: &str) -> Id {
     let actual = resolved.as_deref().and_then(Path::to_str).unwrap_or(path);
     unsafe { msg_send![&*workspace(), iconForFile:&*ns(actual)] }
 }
-fn process_path(obj: &AnyObject) -> Option<String> {
+pub(crate) fn process_path(obj: &AnyObject) -> Option<String> {
     unsafe {
         let url: Option<Id> = msg_send![obj, bundleURL];
         let url = url?;

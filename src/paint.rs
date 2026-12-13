@@ -55,6 +55,9 @@ enum Paint {
     Image(Rect, Id, NSRect),
     Shape(Vec<NSPoint>, Color, f64),
     Circle(Rect, Color, f64),
+    Pill(Rect, Color, f64),
+    Clip(Rect),
+    Unclip,
 }
 pub fn color(c: Color) -> Id {
     unsafe {
@@ -62,8 +65,20 @@ pub fn color(c: Color) -> Id {
     }
 }
 pub fn font(size: f64, bold: bool) -> Id {
+    // The system fallback for Japanese varies with the preferred language.
+    // Pick explicit weights for small UI labels and light Settings titles.
+    let face = if bold {
+        "HiraginoSans-W5"
+    } else if size >= 20. {
+        "HiraginoSans-W2"
+    } else {
+        "HiraginoSans-W3"
+    };
     unsafe {
-        msg_send![class!(NSFont),systemFontOfSize:size,weight:if bold {0.23f64}else{-0.12f64}]
+        let selected: Option<Id> = msg_send![class!(NSFont),fontWithName:&*ns(face),size:size];
+        selected.unwrap_or_else(
+            || msg_send![class!(NSFont),systemFontOfSize:size,weight:if bold {0.23f64}else{0.0f64}],
+        )
     }
 }
 impl Scene {
@@ -77,6 +92,35 @@ impl Scene {
     }
     pub fn fill(&mut self, a: Rect, c: Color) {
         self.0.push(Paint::Fill(a, c))
+    }
+    pub fn clip(&mut self, b: Rect) {
+        self.0.push(Paint::Clip(b));
+    }
+    pub fn unclip(&mut self) {
+        self.0.push(Paint::Unclip);
+    }
+    pub fn dot(&mut self, b: Rect, c: Color) {
+        self.0.push(Paint::Circle(b, c, 0.));
+    }
+    pub fn toggle(&mut self, b: Rect, on: bool, enabled: bool, hover: bool) {
+        let fg = if !enabled {
+            0x969696
+        } else if on {
+            if hover { 0x0065b3 } else { BLUE }
+        } else if hover {
+            0x0a0a0a
+        } else {
+            0x575757
+        };
+        self.0.push(Paint::Pill(
+            if on { b } else { b.inset(1.) },
+            fg,
+            if on { 0. } else { 2. },
+        ));
+        self.dot(
+            b.at(if on { 29. } else { 5. }, 5., 10., 10.),
+            if on { WHITE } else { fg },
+        );
     }
     pub fn border(&mut self, a: Rect, c: Color, t: f64) {
         self.fill(a.at(0., 0., t, a.h), c);
@@ -112,9 +156,126 @@ impl Scene {
             t,
         ));
     }
+    pub fn battery(&mut self, b: Rect, value: crate::status::Battery, fg: Color) {
+        let rect = b.center(17., 10.);
+        self.border(rect.at(0., 0., 15., 10.), fg, 1.);
+        self.fill(rect.at(15., 3., 2., 4.), fg);
+        let w = (value.percent as f64 * 11. / 100.).round();
+        if w > 0. {
+            self.fill(
+                rect.at(2., 2., w, 6.),
+                if value.percent <= 10 && !value.plugged {
+                    0xe54030
+                } else {
+                    fg
+                },
+            );
+        }
+        if value.plugged {
+            self.path(
+                b.center(13., 17.),
+                &[(12., 1.), (6., 11.), (14., 11.), (8., 19.)],
+                0x008b45,
+                3.,
+            );
+            self.path(
+                b.center(13., 17.),
+                &[(12., 1.), (6., 11.), (14., 11.), (8., 19.)],
+                WHITE,
+                1.,
+            );
+        }
+    }
     pub fn glyph(&mut self, name: &str, a: Rect, c: Color) {
         let mut line = |pts: &[(f64, f64)]| self.path(a, pts, c, 1.35);
         match name {
+            "battery" => {
+                self.border(a.at(0., 5., a.w - 2., 10.), c, 1.);
+                self.fill(a.at(2., 7., a.w - 8., 6.), c);
+                self.fill(a.at(a.w - 2., 8., 2., 4.), c);
+            }
+            "back" => {
+                line(&[(9., 2.), (1., 10.), (9., 18.)]);
+                line(&[(1., 10.), (19., 10.)]);
+            }
+            "home" => {
+                line(&[(0., 10.), (10., 1.), (20., 10.)]);
+                line(&[
+                    (3., 8.),
+                    (3., 18.),
+                    (8., 18.),
+                    (8., 12.),
+                    (12., 12.),
+                    (12., 18.),
+                    (17., 18.),
+                    (17., 8.),
+                ]);
+            }
+            "taskbar" => {
+                line(&[(1., 6.), (19., 6.), (19., 14.), (1., 14.), (1., 5.5)]);
+                line(&[(4., 8.), (4., 12.)]);
+                line(&[(15., 8.), (15., 12.)]);
+                line(&[(17., 8.), (17., 12.)]);
+            }
+            "clock" => {
+                line(&[(10., 4.), (10., 10.), (14., 12.)]);
+                self.0.push(Paint::Circle(a.inset(1.), c, 1.25));
+            }
+            "lock" => {
+                line(&[(2., 9.), (18., 9.), (18., 19.), (2., 19.), (2., 8.5)]);
+                line(&[
+                    (5., 9.),
+                    (5., 5.),
+                    (6., 2.),
+                    (8., 1.),
+                    (12., 1.),
+                    (14., 2.),
+                    (15., 5.),
+                    (15., 9.),
+                ]);
+                line(&[(10., 12.), (10., 16.)]);
+            }
+            "keyboard" => {
+                line(&[(0., 4.), (20., 4.), (20., 16.), (0., 16.), (0., 3.5)]);
+                for y in [7., 10.] {
+                    for x in [2., 5.5, 9., 12.5, 16.] {
+                        line(&[(x, y), (x + 1.75, y)]);
+                    }
+                }
+                line(&[(5., 13.), (15., 13.)]);
+            }
+            "paint" => {
+                line(&[(1., 5.), (6., 14.), (15., 9.), (10., 1.), (1., 5.)]);
+                line(&[(3., 8.), (12., 4.)]);
+                line(&[(9., 13.), (12., 18.), (15., 18.), (16., 16.), (13., 11.)]);
+            }
+            "tiles" => {
+                for (x, y) in [(1., 2.), (1., 10.), (10., 2.), (10., 10.)] {
+                    line(&[
+                        (x, y),
+                        (x + 7., y),
+                        (x + 7., y + 6.),
+                        (x, y + 6.),
+                        (x, y - 0.5),
+                    ]);
+                }
+            }
+            "add" => {
+                line(&[(10., 2.), (10., 18.)]);
+                line(&[(2., 10.), (18., 10.)]);
+            }
+            "arrowup" => {
+                line(&[(3., 10.), (10., 3.), (17., 10.)]);
+                line(&[(10., 3.), (10., 18.)]);
+            }
+            "arrowdown" => {
+                line(&[(3., 10.), (10., 17.), (17., 10.)]);
+                line(&[(10., 2.), (10., 17.)]);
+            }
+            "restore" => {
+                line(&[(2., 6.), (14., 6.), (14., 18.), (2., 18.), (2., 5.5)]);
+                line(&[(6., 6.), (6., 2.), (18., 2.), (18., 14.), (14., 14.)]);
+            }
             "start" => {
                 for p in [
                     &[(0., 3.), (8., 1.85), (8., 9.3), (0., 9.3)],
@@ -365,6 +526,17 @@ impl Scene {
                         }
                         draw_path(&path, *c, *t);
                     }
+                    Paint::Clip(a) => {
+                        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+                        let _: () = msg_send![class!(NSBezierPath),clipRect:rect(*a)];
+                    }
+                    Paint::Unclip => {
+                        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+                    }
+                    Paint::Pill(a, c, t) => {
+                        let path: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:rect(*a),xRadius:a.h/2.,yRadius:a.h/2.];
+                        draw_path(&path, *c, *t);
+                    }
                     Paint::Circle(a, c, t) => {
                         let path: Id =
                             msg_send![class!(NSBezierPath),bezierPathWithOvalInRect:rect(*a)];
@@ -376,8 +548,18 @@ impl Scene {
                         }
                         let attr: Id = msg_send![class!(NSMutableDictionary), dictionary];
                         let _: () = msg_send![&*attr,setObject:&*color(*c),forKey:&*ns("NSColor")];
-                        let _: () =
-                            msg_send![&*attr,setObject:&*font(*size,*bold),forKey:&*ns("NSFont")];
+                        let face: Id = if s.is_ascii() {
+                            msg_send![class!(NSFont),systemFontOfSize:*size,weight:if *bold{0.23f64}else{0.0f64}]
+                        } else {
+                            font(*size, *bold)
+                        };
+                        let _: () = msg_send![&*attr,setObject:&*face,forKey:&*ns("NSFont")];
+                        if !s.is_ascii() && !*bold && (24.0..=27.0).contains(size) {
+                            let tracking: Id =
+                                msg_send![class!(NSNumber),numberWithDouble:-2.65f64];
+                            let _: () =
+                                msg_send![&*attr,setObject:&*tracking,forKey:&*ns("NSKern")];
+                        }
                         let text = ns(&s.replace(['\n', '\r'], " "));
                         let sz: NSSize = msg_send![&*text,sizeWithAttributes:&*attr];
                         let x = if *center {

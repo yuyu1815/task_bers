@@ -1,6 +1,7 @@
-//! Only public APIs. Accessibility handles remain on the UI thread. Preview
+//! Only public APIs. Accessibility handles stay on their originating thread. Preview
 //! images are retained in memory only while the corresponding flyout exists.
 mod area;
+pub mod extras;
 use crate::mac::{Id, array, get, ns, string};
 pub use area::WorkArea;
 use block2::RcBlock;
@@ -20,6 +21,7 @@ unsafe extern "C" {
     fn AXUIElementSetAttributeValue(obj: Ptr, key: &NSString, value: Ptr) -> i32;
     fn AXUIElementPerformAction(obj: Ptr, key: &NSString) -> i32;
     fn CFHash(a: Ptr) -> usize;
+    fn CFEqual(a: Ptr, b: Ptr) -> u8;
     fn CFArrayGetCount(a: Ptr) -> isize;
     fn CFArrayGetValueAtIndex(a: Ptr, index: isize) -> Ptr;
     fn CFRetain(obj: Ptr) -> Ptr;
@@ -219,7 +221,17 @@ fn with_accessibility(pid: i32, mut onscreen: Vec<Window>) -> Vec<Window> {
             }
             result.push(win);
         }
-        if result.is_empty() { onscreen } else { result }
+        if result.is_empty() {
+            return onscreen;
+        }
+        // AXWindows is not necessarily ordered by recency. Prefer the
+        // application's focused window when it still exists.
+        if result.len() > 1
+            && let Some(focused) = app.attr("AXFocusedWindow")
+        {
+            result.sort_by_key(|w| w.ax.as_ref().is_none_or(|a| CFEqual(a.0, focused.0) == 0));
+        }
+        result
     }
 }
 

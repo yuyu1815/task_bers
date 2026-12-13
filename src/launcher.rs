@@ -43,6 +43,41 @@ pub enum Row {
     Header(char),
     App(usize),
 }
+/// Follow the four-column alphabet grid, skipping empty categories.
+/// Horizontal traversal also works with Tab. Vertical traversal stays in
+/// the current column when possible.
+pub fn step_letter(rows: &[Row], current: Option<char>, code: u16) -> Option<char> {
+    let letters: Vec<_> = HEADINGS
+        .chars()
+        .enumerate()
+        .filter(|(_, c)| rows.contains(&Row::Header(*c)))
+        .collect();
+    let back = matches!(code, 123 | 126 | BACK_TAB);
+    let step = |values: &[(usize, char)]| {
+        let i = values.iter().position(|&(_, c)| Some(c) == current);
+        let next = match (i, back) {
+            (None, false) => values.first(),
+            (None, true) => values.last(),
+            (Some(i), true) => values.get((i + values.len() - 1) % values.len()),
+            (Some(i), false) => values.get((i + 1) % values.len()),
+        };
+        next.map(|&(_, c)| c)
+    };
+    if matches!(code, 125 | 126)
+        && let Some((col, _)) = letters.iter().find(|(_, c)| Some(*c) == current)
+    {
+        let vertical: Vec<_> = letters
+            .iter()
+            .copied()
+            .filter(|(pos, _)| pos % 4 == col % 4)
+            .collect();
+        if vertical.len() > 1 {
+            return step(&vertical);
+        }
+    }
+    step(&letters)
+}
+
 pub fn index(apps: &[App]) -> Vec<Row> {
     let mut groups = BTreeMap::<char, Vec<usize>>::new();
     for (i, a) in apps.iter().enumerate() {
@@ -279,4 +314,14 @@ fn widened_tiles_and_keyboard_follow_the_same_grid() {
     assert_eq!(Tile(2).next(124, 9, 2), Tile(6));
     assert_eq!(Tile(6).next(123, 9, 2), Tile(2));
     assert_eq!(Tile(3).next(125, 13, 2), Tile(12));
+}
+
+#[test]
+fn alphabet_skips_empty_headings_and_wraps() {
+    let rows = [Row::Header('A'), Row::Header('C'), Row::Header('I')];
+    assert_eq!(step_letter(&rows, Some('A'), 124), Some('C'));
+    assert_eq!(step_letter(&rows, Some('A'), 125), Some('I'));
+    assert_eq!(step_letter(&rows, Some('A'), BACK_TAB), Some('I'));
+    assert_eq!(step_letter(&rows, Some('I'), 48), Some('A'));
+    assert_eq!(step_letter(&[], None, 125), None);
 }

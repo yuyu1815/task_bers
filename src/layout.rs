@@ -37,6 +37,7 @@ pub enum Item {
     App(usize),
     Overflow,
     Tray,
+    Extra(usize),
     Network,
     Sound,
     Language,
@@ -188,44 +189,84 @@ pub fn items(c: &Config, bar: Rect, count: usize) -> Vec<(Item, Rect)> {
         result.push((item, slot(end, size)))
     };
     back(Desktop, 7.);
-    if len >= 480. {
-        back(Actions, if v { 34. } else { 46. })
-    }
-    back(
-        Clock,
-        if v {
-            48.
-        } else if c.small {
-            72.
+    // Give the start/search strip and at least one application room first.
+    // Overflow belongs in the chevron, even for the usual system icons.
+    let search_width = if c.search == crate::model::Search::Off || len < 380. {
+        0.
+    } else if c.search == crate::model::Search::Box && !v && !c.small && rows == 1 && len >= 900. {
+        288.
+    } else {
+        44.
+    };
+    let left = if v { 44. } else { 48. }
+        + search_width
+        + if c.show_view && len >= 580. {
+            if v { 40. } else { 48. }
         } else {
-            90.
-        },
-    );
-    if len >= 720. {
-        back(Language, if v { 30. } else { 32. });
+            0.
+        };
+    let reserved = if c.labels && !v { 136. } else { cell + 32. };
+    let mut capacity = (len - left - reserved - 7.)
+        .max(24.)
+        .min((len * 0.47).max(180.));
+    let sizes = c
+        .tray
+        .iter()
+        .enumerate()
+        .filter_map(|(i, entry)| {
+            if !entry.enabled {
+                return None;
+            }
+            let item = entry.source.item(i);
+            let w = match item {
+                Actions => {
+                    if v {
+                        34.
+                    } else {
+                        40.
+                    }
+                }
+                Clock => {
+                    if v {
+                        48.
+                    } else if c.small {
+                        66.
+                    } else {
+                        74.
+                    }
+                }
+                _ => {
+                    if v {
+                        30.
+                    } else {
+                        24.
+                    }
+                }
+            };
+            Some((item, w, c.tray_all || entry.visible))
+        })
+        .collect::<Vec<_>>();
+    let need_more = sizes.iter().any(|x| !x.2) || sizes.iter().map(|x| x.1).sum::<f64>() > capacity;
+    if need_more {
+        capacity -= 24.;
     }
-    if len >= 540. {
-        back(Sound, if v { 32. } else { 30. })
+    for (item, w, visible) in sizes.into_iter().rev() {
+        if visible && capacity >= w {
+            back(item, w);
+            capacity -= w;
+        }
     }
-    if len >= 660. {
-        back(Network, if v { 30. } else { 24. });
+    if need_more {
+        back(Tray, 24.);
     }
-    back(Tray, 26.);
     let mut x = 0.;
     let mut add = |item, size| {
         result.push((item, slot(x, size)));
         x += size
     };
     add(Start, if v { 44. } else { 48. });
-    if c.search != crate::model::Search::Off && len >= 380. {
-        add(
-            Search,
-            if c.search == crate::model::Search::Box && !v && !c.small && rows == 1 && len >= 900. {
-                288.
-            } else {
-                44.
-            },
-        );
+    if search_width > 0. {
+        add(Search, search_width);
     }
     if c.show_view && len >= 580. {
         add(View, if v { 40. } else { 48. });
@@ -385,6 +426,7 @@ pub fn navigate(
                 matches!(
                     item,
                     Item::Tray
+                        | Item::Extra(_)
                         | Item::Network
                         | Item::Sound
                         | Item::Language

@@ -74,7 +74,7 @@ impl Shortcut {
             Self::Apps => "⌘ ＋ T　アプリを順送り",
             Self::Tray => "⌘ ＋ B　通知領域に移動",
             Self::Find => "⌘ ＋ S　検索",
-            Self::Settings => "⌘ ＋ I　システム設定",
+            Self::Settings => "⌘ ＋ I　設定",
             Self::Actions => "⌘ ＋ A　アクション センター",
             Self::Quick => "⌘ ＋ X　スタートのメニュー",
             Self::View => "⌘ ＋ Tab　タスク ビュー",
@@ -86,6 +86,8 @@ impl Shortcut {
 #[serde(default)]
 pub struct Config {
     pub pins: Vec<String>,
+    pub tray: Vec<crate::tray::Entry>,
+    pub tray_all: bool,
     pub tiles: Vec<String>,
     pub edge: Edge,
     pub display: u32,
@@ -136,6 +138,8 @@ impl Default for Config {
         );
         Self {
             pins,
+            tray: crate::tray::defaults(),
+            tray_all: false,
             tiles,
             edge: Edge::Bottom,
             display: 0,
@@ -175,6 +179,7 @@ impl Config {
                 x.ends_with(".app") && Path::new(x).is_absolute() && seen.insert(x.clone())
             });
         }
+        crate::tray::normalize(&mut c.tray);
         if c.win_combos {
             // Keep exactly the shortcuts the user enabled in 0.1.
             use Shortcut::*;
@@ -226,6 +231,14 @@ impl App {
             hidden: false,
         }
     }
+    pub fn from_path(path: &str) -> Self {
+        let name = Path::new(path)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        Self::new(path.into(), name)
+    }
     pub fn running(&self) -> bool {
         self.pid > 0
     }
@@ -236,12 +249,7 @@ pub fn grouped(pins: &[String], running: &[App], catalog: &[App]) -> Vec<App> {
         if let Some(a) = running.iter().chain(catalog).find(|a| a.path == *p) {
             result.push(a.clone());
         } else {
-            let name = Path::new(p)
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            result.push(App::new(p.clone(), name));
+            result.push(App::from_path(p));
         }
     }
     for app in running {
@@ -252,14 +260,29 @@ pub fn grouped(pins: &[String], running: &[App], catalog: &[App]) -> Vec<App> {
     result
 }
 
+/// Fold full-width Latin characters and katakana without changing titles
+/// or the text held by the native input method.
+pub fn search_text(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .map(|c| match c {
+            '！'..='～' => char::from_u32(c as u32 - 0xfee0).unwrap(),
+            'ァ'..='ヶ' => char::from_u32(c as u32 - 0x60).unwrap(),
+            '　' => ' ',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 pub fn search(catalog: &[App], raw: &str) -> Vec<App> {
-    let query = raw.trim().to_lowercase();
+    let query = search_text(raw);
     if query.is_empty() {
         return catalog.to_vec();
     }
     let mut results = Vec::new();
     for a in catalog {
-        let name = a.name.to_lowercase();
+        let name = search_text(&a.name);
         let english = Path::new(&a.path)
             .file_stem()
             .unwrap_or_default()
@@ -281,7 +304,8 @@ pub fn search(catalog: &[App], raw: &str) -> Vec<App> {
             "clock" => "時計 タイマー",
             _ => "",
         };
-        let score = [name.as_str(), english.as_str(), aliases]
+        let aliases = search_text(aliases);
+        let score = [name.as_str(), english.as_str(), aliases.as_str()]
             .into_iter()
             .map(|n| {
                 if n == query {
@@ -489,4 +513,19 @@ fn migrate_only_the_previous_shortcuts() {
         assert_eq!(Config::load(&file).unwrap(), old);
     }
     std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn normalized_search_keeps_original_spelling() {
+    let apps = [
+        App::new("/Calculator.app".into(), "計算機".into()),
+        App::new("/Safari.app".into(), "Safari".into()),
+    ];
+    for q in ["デンタク", "でんたく", "ＣａｌＣ", " ｃａｌｃ "] {
+        assert_eq!(search(&apps, q), apps[..1]);
+    }
+    for q in ["さふぁり", "ＳＡＦＡＲＩ", "サファリ"] {
+        assert_eq!(search(&apps, q), apps[1..]);
+    }
+    assert_eq!(apps[1].name, "Safari");
 }

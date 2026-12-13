@@ -1,5 +1,6 @@
 //! All images in the offline guide use native TenBar views and a fixed
 //! catalog of system apps. Never use live windows or user documents here.
+mod tray;
 use super::*;
 use crate::paint::{Scene, WHITE};
 
@@ -42,8 +43,10 @@ pub fn snapshots() {
     .unwrap();
     let mut tray = Panel::new(true);
     let mut scene = Scene::default();
-    scene.detail(0., 0., r(945., 0., 255., 40.), bar.bar.illustration());
-    tray.set(r(0., 0., 255., 40.));
+    let tray_x = bar.cell(Item::Tray).x;
+    let tray_w = bar.bar.frame.w - tray_x;
+    scene.detail(0., 0., r(tray_x, 0., tray_w, 40.), bar.bar.illustration());
+    tray.set(r(0., 0., tray_w, 40.));
     tray.update(scene);
     tray.snapshot("target/shots/right.png");
     bar.key(Key::Step(false));
@@ -87,7 +90,7 @@ pub fn snapshots() {
             bar.pop.snapshot("target/shots/years.png");
         }
         if fly == Fly::Actions {
-            permission_guide(tray.illustration(), bar.pop.illustration());
+            permission_guide(tray.illustration(), tray_w, bar.pop.illustration());
             bar.action(Hit::Toggle(OptionKey::Expand), false);
             bar.pop.snapshot("target/shots/collapsed.png");
             bar.action(Hit::Toggle(OptionKey::Expand), false);
@@ -130,11 +133,9 @@ pub fn snapshots() {
     bar.pop.snapshot("target/shots/winx.png");
     bar.settings_menu();
     bar.pop.snapshot("target/shots/settings.png");
-    for _ in 0..5 {
-        bar.menu_key(125);
-    }
+    bar.menu_key(125);
     bar.menu_key(124);
-    bar.menu.snapshot_child("target/shots/shortcuts.png");
+    bar.menu.snapshot_child("target/shots/search-menu.png");
     bar.dismiss();
     bar.config.edge = Edge::Left;
     bar.config.light = true;
@@ -151,11 +152,13 @@ pub fn snapshots() {
     panel_checks(&mut bar);
     resize_checks(bar.time);
     start_resize_checks(&mut bar);
+    tray::run(bar.time);
+    crate::preferences::checks::run();
 }
 
 /// Use the real tray and permission row. The remaining instructions refer to
 /// System Settings, where the user must make the choice on their own Mac.
-fn permission_guide(tray: Id, actions: Id) {
+fn permission_guide(tray: Id, tray_w: f64, actions: Id) {
     let mut frame = Panel::new(true);
     let mut s = Scene::default();
     let page = r(0., 0., 1000., 342.);
@@ -174,8 +177,8 @@ fn permission_guide(tray: Id, actions: Id) {
         s.center(r(x, y, 32., 32.), n, WHITE, 19.);
         s.heading(r(x + 48., y - 3., 392., 38.), title, ink, 22.);
     }
-    s.image(r(78., 76., 255., 40.), tray);
-    s.border(r(280., 76., 46., 40.), yellow, 3.);
+    s.image(r(78., 76., tray_w, 40.), tray);
+    s.border(r(78. + tray_w - 47., 76., 40., 40.), yellow, 3.);
     s.detail(78., 191., r(16., 93., 364., 63.), actions);
     s.border(r(78., 191., 364., 63.), yellow, 3.);
     s.heading(r(571., 70., 398., 50.), "TenBar をオンにする", blue, 30.);
@@ -287,7 +290,6 @@ fn panel_checks(bar: &mut Bar) {
         assert_eq!(bar.fly, Fly::None);
         bar.settings_menu();
         bar.keyboard(125);
-        bar.keyboard(125);
         bar.keyboard(124);
         bar.keyboard(53);
         assert_eq!(bar.fly, Fly::Jump);
@@ -361,9 +363,9 @@ fn guide_panels(start: Id, idle: Id, search: Id, input: Id) -> [Id; 2] {
         18.,
     );
     s.border(r(1., 639., 46., 38.), yellow, 2.);
-    s.border(r(1147., 639., 46., 38.), yellow, 2.);
-    s.fill(r(1169., 600., 2., 36.), blue);
-    s.glyph("down", r(1162., 620., 16., 18.), blue);
+    s.border(r(1153., 639., 40., 38.), yellow, 2.);
+    s.fill(r(1172., 600., 2., 36.), blue);
+    s.glyph("down", r(1165., 620., 16., 18.), blue);
     frame.set(r(0., 0., 1200., 678.));
     frame.update(s);
     frame.snapshot("target/shots/overview.png");

@@ -1,5 +1,7 @@
 //! Tray information comes from local system APIs. No reachability probe,
 //! network names, keyboard text, or input history are needed.
+mod battery;
+pub use battery::Battery;
 use block2::{DynBlock, RcBlock};
 use objc2::runtime::AnyObject;
 use std::{

@@ -3,6 +3,7 @@ mod mac;
 mod menu;
 mod paint;
 mod panel;
+mod preferences;
 mod render;
 mod sound;
 mod status;
@@ -26,6 +27,7 @@ enum Event {
     Key(keys::Key),
     Mouse(bool, f64, f64, Pointer, usize),
     Input(u16),
+    Preferences(preferences::Input),
     Submenu(f64, f64, Pointer),
     Text,
     Tick,

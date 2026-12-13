@@ -15,6 +15,7 @@ pub const SOUND_URL: &str = "x-apple.systempreferences:com.apple.Sound-Settings.
 pub const NET_URL: &str = "x-apple.systempreferences:com.apple.Network-Settings.extension";
 pub const KEYBOARD_URL: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
 pub const WIFI_URL: &str = "x-apple.systempreferences:com.apple.wifi-settings-extension";
+pub const BATTERY_URL: &str = "x-apple.systempreferences:com.apple.Battery-Settings.extension";
 pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 pub const ACCOUNT_URL: &str = "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension";
@@ -31,6 +32,10 @@ pub enum Command {
     Win(WinKey),
     Search(Search),
     Language(String),
+    Notify(usize, bool),
+    AddShortcut(String),
+    RemoveIndicator(usize),
+    ExtraMenu(usize),
     Chord(Shortcut),
     Delay(u64),
     Pin(String, bool),
@@ -161,6 +166,20 @@ impl Bar {
                 )
                 .icon("pin"),
             );
+        }
+        if !windows_only {
+            let shortcut = tenbar::tray::Source::App(path.clone());
+            if let Some(i) = self.config.tray.iter().position(|e| e.source == shortcut) {
+                rows.push(
+                    self.row("通知領域から削除", Command::RemoveIndicator(i), false)
+                        .icon("tray"),
+                );
+            } else if self.demo || a.running() || std::path::Path::new(path).is_dir() {
+                rows.push(
+                    self.row("通知領域に追加", Command::AddShortcut(path.clone()), false)
+                        .icon("tray"),
+                );
+            }
         }
         if windows_only && windows.len() > 1 {
             let mut targets = vec![];
@@ -388,7 +407,7 @@ impl Bar {
             self.row("カレンダー", Command::Calendar, false),
             self.action_row("デスクトップを表示", Hit::Desktop),
             Row::sep(),
-            self.action_row("システム設定", Hit::Url(SYSTEM_URL)),
+            self.action_row("設定", Hit::Preferences(crate::preferences::Page::Home)),
             self.action_row("タスク バーの設定", Hit::Settings),
             self.row("クイック設定とアクセス許可", Command::Quick, false),
             Row::sep(),
@@ -412,130 +431,86 @@ impl Bar {
         ];
         self.show_menu(rows, Item::Start, Some(point));
     }
+    pub fn indicator_menu(&mut self, i: usize, pointer: bool) {
+        use crate::preferences::Page;
+        use tenbar::tray::Source;
+        let Some(e) = self.config.tray.get(i).cloned() else {
+            return;
+        };
+        let anchor = e.source.item(i);
+        let showing = self.cells.iter().any(|(item, _)| *item == anchor);
+        let point = pointer.then(mac::mouse);
+        self.prepare();
+        let mut rows = vec![
+            Row::new(self.indicator_name(&e.source), 0, false),
+            self.action_row("開く", Hit::Indicator(i)),
+        ];
+        if matches!(e.source, Source::Extra { menu: true, .. }) {
+            rows.push(self.row("元のメニューを表示", Command::ExtraMenu(i), false));
+        }
+        if let Some(url) = match e.source {
+            Source::Network => Some(NET_URL),
+            Source::Sound => Some(SOUND_URL),
+            Source::Language => Some(KEYBOARD_URL),
+            Source::Actions => Some(NOTIFY_URL),
+            _ => None,
+        } {
+            rows.push(self.action_row("Mac の設定を開く", Hit::Url(url)));
+        }
+        rows.push(Row::sep());
+        rows.push(self.row(
+            if showing {
+                "「∧」の中へ移動"
+            } else if e.visible || self.config.tray_all {
+                "優先してタスク バーに表示する"
+            } else {
+                "タスク バーに表示する"
+            },
+            Command::Notify(i, !showing),
+            false,
+        ));
+        if e.source.app_path().is_some() {
+            rows.push(self.row("通知領域から削除", Command::RemoveIndicator(i), false));
+        }
+        rows.push(
+            self.action_row("通知領域の設定", Hit::Preferences(Page::Icons))
+                .icon("settings"),
+        );
+        self.show_menu(rows, if showing { anchor } else { Item::Tray }, point)
+    }
     pub fn settings_menu(&mut self) {
         use OptionKey::*;
         self.prepare();
-        let c = self.config.clone();
-        let edges = [
-            ("下", Edge::Bottom),
-            ("左", Edge::Left),
-            ("上", Edge::Top),
-            ("右", Edge::Right),
-        ]
-        .into_iter()
-        .map(|(s, e)| self.row(s, Command::Edge(e), e == c.edge))
-        .collect();
-        let mut search: Vec<Row> = [
-            ("検索ボックスを表示", Search::Box),
-            ("検索アイコンを表示", Search::Icon),
+        let search: Vec<Row> = [
             ("表示しない", Search::Off),
+            ("検索アイコンを表示", Search::Icon),
+            ("検索ボックスを表示", Search::Box),
         ]
         .into_iter()
-        .map(|(s, e)| self.row(s, Command::Search(e), e == c.search))
+        .map(|(label, mode)| self.row(label, Command::Search(mode), self.config.search == mode))
         .collect();
-        search.push(Row::sep());
-        search.push(self.row(
-            "最近追加されたものを表示",
-            Command::Action(Hit::Toggle(Added)),
-            c.show_added,
-        ));
-        let mut displays =
-            vec![self.row("メインディスプレイ", Command::Display(0), c.display == 0)];
-        for (id, title, _) in mac::screens() {
-            displays.push(self.row(title, Command::Display(id), c.display == id))
-        }
-        let mut inputs = vec![Row::new(
-            if self.have_keys {
-                "単押し • 有効"
-            } else {
-                "単押し • 未接続"
-            },
-            0,
-            false,
-        )];
-        inputs.extend(
-            [
-                ("左右の ⌘", WinKey::Both),
-                ("左 ⌘", WinKey::Left),
-                ("右 ⌘", WinKey::Right),
-                ("単押しを使わない", WinKey::Off),
-            ]
-            .into_iter()
-            .map(|(s, e)| self.row(s, Command::Win(e), c.win_key == e)),
-        );
-        inputs.push(Row::sep());
-        let mut chords = vec![Row::new("選択したキーだけを使用", 0, false)];
-        for s in Shortcut::ALL {
-            let name = if self.failed_keys.contains(&Some(s)) {
-                format!("競合　{}", s.label())
-            } else {
-                s.label().to_owned()
-            };
-            chords.push(self.row(name, Command::Chord(s), c.shortcuts.contains(&s)));
-        }
-        if self.failed_keys.contains(&None) {
-            inputs.push(Row::new("競合　Ctrl ＋ Esc", 0, false))
-        }
-        inputs.push(self.action_row("入力監視を開く…", Hit::Input));
-        let mut preview = vec![
-            self.row(
-                "ウィンドウのプレビュー",
-                Command::Action(Hit::Toggle(Previews)),
-                c.previews,
-            ),
-            self.row(
-                "サムネイルに合わせて窓を拡大表示",
-                Command::Action(Hit::Toggle(WindowPeek)),
-                c.window_peek,
-            ),
-            self.row(
-                "端に合わせてデスクトップを表示",
-                Command::Action(Hit::Toggle(Peek)),
-                c.peek,
-            ),
-            Row::sep(),
-        ];
-        for (s, n) in [("すぐに", 150), ("標準", 380), ("ゆっくり", 800)] {
-            preview.push(self.row(s, Command::Delay(n), c.delay_ms == n))
-        }
-        let mut rows = vec![
-            self.row("クイック設定とアクセス許可", Command::Quick, false),
-            Row::sep(),
+        let rows = vec![
             Row::group("検索", search),
-            Row::group("プレビュー", preview),
-            Row::group("Windows キー", inputs),
-            Row::group("ショートカット", chords),
-            Row::group("画面上の位置", edges),
-            Row::group("ディスプレイ", displays),
-            Row::sep(),
-        ];
-        for (s, k, on) in [
-            ("タスク ビュー ボタンを表示", View, c.show_view),
-            ("アプリ名を表示", Labels, c.labels),
-            ("小さいボタンを使う", Small, c.small),
-            ("時計に秒を表示", Seconds, c.seconds),
-            ("ライトテーマ", Light, c.light),
-            ("透明効果", Transparent, c.transparent),
-            ("タスク バーを自動的に隠す", Auto, c.auto_hide),
-            ("フルスクリーン時は隠す", Fullscreen, c.hide_fullscreen),
-            ("最大化した窓をバー内に収める", Fit, c.fit_windows),
-            ("タスク バーを固定する", Lock, c.locked),
-        ] {
-            rows.push(self.row(s, Command::Action(Hit::Toggle(k)), on));
-        }
-        rows.extend([
+            self.row(
+                "タスク ビュー ボタンを表示",
+                Command::Action(Hit::Toggle(View)),
+                self.config.show_view,
+            ),
             Row::sep(),
             self.action_row("デスクトップを表示", Hit::Desktop),
             self.row("ほかのアプリを隠す", Command::HideOthers, false),
+            Row::sep(),
             self.row(
-                "ログイン時に起動",
-                Command::Action(Hit::Login),
-                mac::login_status() == 1,
+                "タスク バーを固定する",
+                Command::Action(Hit::Toggle(Lock)),
+                self.config.locked,
             ),
+            self.action_row("タスク バーの設定", Hit::Settings)
+                .icon("settings"),
             Row::sep(),
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
-        ]);
+        ];
         let p = mac::mouse();
         let point = (!self.demo && self.bar.frame.contains(p.0, p.1)).then_some(p);
         self.show_menu(rows, Item::Start, point)
@@ -612,6 +587,32 @@ impl Bar {
                     self.message("ほかの操作と競合するキーは登録できませんでした");
                 }
                 return;
+            }
+            AddShortcut(path) => {
+                let i =
+                    tenbar::tray::insert(&mut self.config, tenbar::tray::Source::App(path), true);
+                tenbar::tray::reveal(&mut self.config, i, self.bar.frame);
+            }
+            ExtraMenu(i) => return self.open_indicator(i, true),
+            Notify(i, show) => {
+                if show {
+                    tenbar::tray::reveal(&mut self.config, i, self.bar.frame);
+                } else {
+                    tenbar::tray::move_to(&mut self.config, i, std::option::Option::None, false);
+                }
+            }
+            RemoveIndicator(i) => {
+                if self
+                    .config
+                    .tray
+                    .get(i)
+                    .is_some_and(|e| e.source.app_path().is_some())
+                {
+                    self.config.tray.remove(i);
+                    if !self.preferences_open() {
+                        self.extra_links.keep(&self.config.tray);
+                    }
+                }
             }
             Language(id) => {
                 if !crate::status::Input::select(&id) {

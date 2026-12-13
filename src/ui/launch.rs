@@ -62,6 +62,9 @@ pub struct Launcher {
     added: Option<Vec<usize>>,
     expanded: bool,
     pub alphabet: bool,
+    letter_focus: Option<char>,
+    // Extra app paths already known to the user, outside the system catalog.
+    custom: Vec<App>,
     pub rail: bool,
     rail_since: Option<Instant>,
     pub keyboard: bool,
@@ -79,6 +82,7 @@ pub struct Launcher {
 impl Bar {
     pub(super) fn note_active(&mut self, pid: i32) {
         if let Some(a) = self.running.iter().find(|a| a.pid == pid) {
+            self.last_pid.insert(a.path.clone(), pid);
             self.launcher.recent.retain(|p| *p != a.path);
             self.launcher.recent.insert(0, a.path.clone());
             self.launcher.recent.truncate(6);
@@ -90,8 +94,28 @@ impl Bar {
             self.launcher.added = None;
             self.scanned = Instant::now();
         }
+        let mut seen: std::collections::HashSet<_> =
+            self.catalog.iter().map(|a| a.path.as_str()).collect();
+        let mut custom = Vec::new();
+        for a in self.apps.iter().chain(&self.running) {
+            if seen.insert(&a.path) {
+                custom.push(a.clone());
+            }
+        }
+        for path in self
+            .config
+            .tiles
+            .iter()
+            .map(String::as_str)
+            .chain(self.config.tray.iter().filter_map(|e| e.source.app_path()))
+        {
+            if seen.insert(path) {
+                custom.push(App::from_path(path));
+            }
+        }
         let recent = std::mem::take(&mut self.launcher.recent);
         self.launcher = Launcher {
+            custom,
             recent,
             added: self.launcher.added.take(),
             ..Launcher::default()
@@ -293,7 +317,7 @@ impl Bar {
         self.hot = None;
         self.launcher.keyboard = false;
         self.launcher.top = 0;
-        let raw = self.query.trim().to_lowercase();
+        let raw = model::search_text(&self.query);
         let section = self.launcher.category;
         let mut results = Vec::new();
         if section == Category::All && raw.is_empty() {
@@ -308,7 +332,7 @@ impl Bar {
                 if let Some(a) = self
                     .catalog
                     .iter()
-                    .chain(&self.apps)
+                    .chain(&self.launcher.custom)
                     .find(|a| a.path == *path)
                     && !results
                         .iter()
@@ -333,11 +357,17 @@ impl Bar {
             }
         } else {
             if matches!(section, Category::All | Category::Apps) {
-                results.extend(model::search(&self.catalog, &raw).iter().map(Entry::app))
+                results.extend(model::search(&self.catalog, &raw).iter().map(Entry::app));
+                results.extend(
+                    model::search(&self.launcher.custom, &raw)
+                        .iter()
+                        .map(Entry::app),
+                );
             }
             for (kind, name, aliases, symbol, action) in shortcuts() {
                 if (section == Category::All || section == kind)
-                    && (name.to_lowercase().contains(&raw) || aliases.contains(&raw))
+                    && (model::search_text(name).contains(&raw)
+                        || model::search_text(aliases).contains(&raw))
                 {
                     results.push(Entry {
                         name: name.into(),
@@ -378,6 +408,13 @@ impl Bar {
         }
     }
     pub(super) fn start_key(&mut self, code: u16) {
+        if self.launcher.alphabet {
+            self.launcher.letter_focus =
+                launcher::step_letter(&self.launcher.index, self.launcher.letter_focus, code);
+            self.hot = None;
+            self.draw_popup();
+            return;
+        }
         let tile_count = if self.pop.frame.w >= GRID + 100. {
             self.config.tiles.len()
         } else {
@@ -455,6 +492,10 @@ impl Bar {
             if let Some(e) = self.launcher.found.get(self.selected) {
                 self.action(e.action.clone(), false);
             }
+        } else if self.launcher.alphabet {
+            if let Some(c) = self.launcher.letter_focus {
+                self.letter(c);
+            }
         } else if let Focus::Tile(i) = self.launcher.focus {
             if let Some(path) = self.config.tiles.get(i) {
                 self.action(Hit::Tile(i, path.clone()), false);
@@ -489,6 +530,7 @@ impl Bar {
         self.launcher.keyboard = false;
         self.launcher.focus = Focus::Idle;
         self.launcher.alphabet = !self.launcher.alphabet;
+        self.launcher.letter_focus = self.launcher.alphabet.then_some(letter);
         self.draw_popup()
     }
     pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
@@ -533,6 +575,9 @@ impl Bar {
                 let available = self.launcher.index.contains(&Row::Header(c));
                 if available && self.hit(Hit::Letter(c), b) {
                     s.fill(b, hover);
+                }
+                if available && self.launcher.letter_focus == Some(c) {
+                    s.border(b.inset(1.), t.fg, 1.);
                 }
                 s.center(
                     b,
@@ -710,7 +755,12 @@ impl Bar {
                 Hit::Place("Documents"),
             ),
             (h - 144., "picture", "ピクチャ", Hit::Place("Pictures")),
-            (h - 96., "settings", "設定", Hit::Url(menu::SYSTEM_URL)),
+            (
+                h - 96.,
+                "settings",
+                "設定",
+                Hit::Preferences(crate::preferences::Page::Home),
+            ),
             (h - 48., "power", "電源", Hit::Power),
         ];
         for (i, (y, glyph, label, action)) in rows.into_iter().enumerate() {

@@ -14,7 +14,7 @@ impl Bar {
         let scene = self.bar_scene();
         self.bar.update(scene);
     }
-    fn sound_glyph(&self) -> &'static str {
+    pub(crate) fn sound_glyph(&self) -> &'static str {
         match self.sound {
             Some((_, true)) => "mute",
             Some((v, _)) if v < 0.01 => "mute",
@@ -37,7 +37,8 @@ impl Bar {
         let small = self.config.small;
         for (item, b) in self.cells.clone() {
             let over = self.hover == Some(item);
-            let pressed = self.down.is_some_and(|(i, _, _)| item == i);
+            let pressed =
+                self.down.is_some_and(|(i, _, _)| item == i) || self.indicator_pressed(item);
             let open = self.anchor == Some(item) && self.fly != Fly::Tip;
             let hovered = over || open;
             if pressed || open {
@@ -73,6 +74,7 @@ impl Bar {
                 Search => s.glyph("search", b.center(18., 18.), t.fg),
                 View => s.glyph("view", b.center(21., 21.), t.fg),
                 Tray => s.glyph("tray", b.center(16., 16.), t.fg),
+                Extra(i) => self.draw_indicator(&mut s, i, b, t.fg),
                 Network => s.glyph(self.network.glyph(), b.center(17., 17.), t.fg),
                 Language => s.center(b, self.input.label(), t.fg, 16.),
                 Sound => s.glyph(self.sound_glyph(), b.center(17., 17.), t.fg),
@@ -173,7 +175,9 @@ impl Bar {
                             s.fill(b.at(b.w - gap, line.y - b.y, gap - 1., 3.), t.accent);
                         }
                     }
-                    if self.drag.as_ref().is_some_and(|(_, to)| *to == i) {
+                    if self.indicator_mark().is_none()
+                        && self.drag.as_ref().is_some_and(|(_, to)| *to == i)
+                    {
                         s.fill(
                             if v {
                                 b.at(0., 0., b.w, 3.)
@@ -184,6 +188,9 @@ impl Bar {
                         );
                     }
                 }
+            }
+            if self.indicator_mark() == Some(item) {
+                s.border(b.inset(1.), t.accent, 2.);
             }
             if self.fly == Fly::Navigate && self.anchor == Some(item) {
                 s.border(b.inset(1.), t.fg, 1.);
@@ -276,44 +283,7 @@ impl Bar {
             Fly::Actions => self.actions_scene(&mut s, &t, w, h),
             Fly::Sound => self.sound_scene(&mut s, &t, w),
             Fly::Jump => self.menu_scene(&mut s, &t),
-            Fly::Tray => {
-                s.heading(r(16., 6., 230., 36.), "システム トレイ", t.fg, 14.);
-                for (i, (name, action)) in [
-                    ("Wi-Fi", Hit::Url(menu::WIFI_URL)),
-                    ("Bluetooth", Hit::Url(menu::BT_URL)),
-                    ("サウンド", Hit::Url(menu::SOUND_URL)),
-                    ("通知", Hit::Url(menu::NOTIFY_URL)),
-                    ("システム設定", Hit::Url(menu::SYSTEM_URL)),
-                    ("タスク バー", Hit::Settings),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let b = r(
-                        12. + (i % 3) as f64 * 84.,
-                        46. + (i / 3) as f64 * 74.,
-                        80.,
-                        70.,
-                    );
-                    let over = self.hit(action, b);
-                    s.fill(b, if over { t.active } else { t.hover });
-                    if i == 2 || i == 3 || i == 4 || i == 5 {
-                        s.glyph(
-                            ["", "", "sound", "actions", "settings", "start"][i],
-                            b.at(31., 12., 18., 18.),
-                            t.fg,
-                        );
-                    } else {
-                        s.center(
-                            b.at(0., 3., 80., 34.),
-                            if i == 0 { "◉" } else { "ᛒ" },
-                            t.fg,
-                            20.,
-                        )
-                    }
-                    s.center(b.at(0., 34., 80., 32.), name, t.fg, 11.);
-                }
-            }
+            Fly::Tray => self.indicator_panel(&mut s, &t),
             Fly::View => self.view_scene(&mut s, &t, w, h),
             Fly::Navigate => return,
             Fly::Overflow => {
@@ -769,7 +739,7 @@ impl Bar {
                 "すべての設定",
                 "settings",
                 false,
-                Hit::Url(menu::SYSTEM_URL),
+                Hit::Preferences(crate::preferences::Page::Home),
             ),
             (
                 "小さいボタン",

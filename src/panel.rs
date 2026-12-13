@@ -2,6 +2,7 @@ use crate::{
     Event, Pointer, dispatch,
     mac::{Id, ns, rect},
     paint::{self, Scene},
+    preferences::Input as PrefInput,
 };
 use objc2::{
     DefinedClass, MainThreadOnly, class, define_class, msg_send,
@@ -10,11 +11,12 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::{NSEvent, NSPanel, NSView};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSString};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 use tenbar::layout::{Rect, r};
 
 struct Surface {
+    preferences: bool,
     popup: bool,
     child: bool,
     scene: RefCell<Scene>,
@@ -56,7 +58,32 @@ define_class!(
             if let Some(path)=dropped_app(info){dispatch(Event::DropApp(path));true}else{false}
         }
         #[unsafe(method(mouseDown:))]
-        fn down(&self,e:&NSEvent){ self.pointer(e,Pointer::Down); }
+        fn down(&self,e:&NSEvent){
+            if self.ivars().preferences {
+                let p=e.locationInWindow();
+                let size=self.bounds().size;
+                if p.y>=size.height-32. && p.x>48. && p.x<size.width-138. {
+                    if e.clickCount()==2 { dispatch(Event::Preferences(PrefInput::Zoom)) }
+                    else { unsafe {
+                        let win:Id=msg_send![self,window];
+                        let _:()=msg_send![&*win,performWindowDragWithEvent:e];
+                    } }
+                    return;
+                }
+            }
+            self.pointer(e,Pointer::Down);
+        }
+        #[unsafe(method(mouseMoved:))]
+        fn moved(&self,e:&NSEvent) {
+            if self.ivars().preferences {
+                let p: NSPoint = unsafe { msg_send![self,convertPoint:e.locationInWindow(), fromView:std::ptr::null::<AnyObject>()] };
+                dispatch(Event::Preferences(PrefInput::Move(p.x,p.y)))
+            }
+        }
+        #[unsafe(method(preferenceBlur:))]
+        fn preference_blur(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Blur)) }
+        #[unsafe(method(preferenceSizeChanged:))]
+        fn resize(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Resize)) }
         #[unsafe(method(mouseUp:))]
         fn up(&self,e:&NSEvent){ self.pointer(e,Pointer::Up); }
         #[unsafe(method(mouseDragged:))]
@@ -70,12 +97,26 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn wheel(&self,e:&NSEvent){
             let dy=e.scrollingDeltaY();
-            if dy!=0. {self.pointer(e,Pointer::Wheel(dy));}
+            if dy!=0. {
+                let delta=if self.ivars().preferences && !e.hasPreciseScrollingDeltas(){dy*18.}else{dy};
+                self.pointer(e,Pointer::Wheel(delta));
+            }
         }
         #[unsafe(method(keyDown:))]
-        fn key(&self,e:&NSEvent){dispatch(Event::Input(e.keyCode()))}
+        fn key(&self,e:&NSEvent){
+            if self.ivars().preferences {
+                let code=if e.keyCode()==48 && e.modifierFlags().bits() & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
+                dispatch(Event::Preferences(PrefInput::Key(code)))
+            } else {
+                let code=if e.keyCode()==48 && e.modifierFlags().bits() & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
+                dispatch(Event::Input(code))
+            }
+        }
         #[unsafe(method(controlTextDidChange:))]
-        fn changed(&self,_notice:&AnyObject){dispatch(Event::Text)}
+        fn changed(&self,_notice:&AnyObject){
+            if self.ivars().preferences {dispatch(Event::Preferences(PrefInput::Text))}
+            else {dispatch(Event::Text)}
+        }
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn command(&self,field:&AnyObject,view:&AnyObject,cmd:Sel)->bool {
             // Never intercept the input method's candidate selection.
@@ -89,12 +130,17 @@ define_class!(
                 if !text.is_empty() { return false.into(); }
                 if cmd==sel!(moveLeft:){123}else{124}
              }else{return false.into()};
-            dispatch(Event::Input(code)); true
+            if self.ivars().preferences { dispatch(Event::Preferences(PrefInput::FieldKey(code))); }
+            else { dispatch(Event::Input(code)); }
+            true
         }
         #[unsafe(method(mouseEntered:))]
-        fn entered(&self,_event:&NSEvent){dispatch(Event::Tick)}
+        fn entered(&self,_event:&NSEvent){if !self.ivars().preferences {dispatch(Event::Tick)}}
         #[unsafe(method(mouseExited:))]
-        fn exited(&self,_event:&NSEvent){dispatch(Event::Tick)}
+        fn exited(&self,_event:&NSEvent){
+            if self.ivars().preferences {dispatch(Event::Preferences(PrefInput::Move(-1.,-1.)))}
+            else {dispatch(Event::Tick)}
+        }
         #[unsafe(method(onLeave:))]
         fn leave(&self,_note:&AnyObject){dispatch(Event::Outside)}
         #[unsafe(method(onWorkspace:))]
@@ -135,6 +181,10 @@ impl Canvas {
     fn pointer(&self, e: &NSEvent, kind: Pointer) {
         unsafe {
             let p: NSPoint = msg_send![self,convertPoint:e.locationInWindow(), fromView:std::ptr::null::<AnyObject>()];
+            if self.ivars().preferences {
+                dispatch(Event::Preferences(PrefInput::Mouse(p.x, p.y, kind)));
+                return;
+            }
             if self.ivars().child {
                 dispatch(Event::Submenu(p.x, p.y, kind));
                 return;
@@ -159,7 +209,11 @@ define_class!(
         #[unsafe(method(performKeyEquivalent:))]
         fn shortcut(&self,e:&NSEvent)->bool{
             let mods=e.modifierFlags().bits() & 0x1e0000;
-            if e.keyCode()==53 && mods==1<<18 {
+            if mods==1<<20 && matches!(e.keyCode(),3|13)
+                && unsafe {msg_send![self,acceptsMouseMovedEvents]} {
+                dispatch(Event::Preferences(if e.keyCode()==3 {PrefInput::Search} else {PrefInput::Close}));
+                true
+            } else if e.keyCode()==53 && mods==1<<18 {
                 dispatch(Event::Key(crate::keys::Key::Start));
                 true
             } else if mods==1<<20 && matches!(e.keyCode(),0|6|7|8|9) {
@@ -186,12 +240,12 @@ pub struct Panel {
 }
 impl Panel {
     pub fn new(popup: bool) -> Self {
-        Self::create(popup, false)
+        Self::create(popup, false, false)
     }
     /// A passive surface beneath both the bar and its thumbnails. Never
     /// make this window key, and let clicks pass through to the desktop.
     pub fn preview_layer() -> Self {
-        let panel = Self::create(true, false);
+        let panel = Self::create(true, false, false);
         unsafe {
             let _: () = msg_send![&*panel.win,setLevel:24isize];
             let _: () = msg_send![&*panel.win,setHasShadow:false];
@@ -204,30 +258,40 @@ impl Panel {
         panel
     }
     pub fn child() -> Self {
-        Self::create(true, true)
+        Self::create(true, true, false)
     }
-    fn create(popup: bool, child: bool) -> Self {
+    pub fn preferences() -> Self {
+        Self::create(true, false, true)
+    }
+    fn create(popup: bool, child: bool, preferences: bool) -> Self {
         let mtm = MainThreadMarker::new().unwrap();
         let frame = r(0., 0., 120., 40.);
         unsafe {
-            let win: Retained<Sheet> = msg_send![Sheet::alloc(mtm),initWithContentRect:rect(frame),styleMask:128usize,backing:2usize,defer:false];
+            let win: Retained<Sheet> = msg_send![Sheet::alloc(mtm),initWithContentRect:rect(frame),styleMask:if preferences {128usize|8|4} else {128usize},backing:2usize,defer:false];
             let _: () = msg_send![&*win,setReleasedWhenClosed:false];
             let _: () = msg_send![&*win,setAnimationBehavior:2isize];
             let _: () = msg_send![&*win,setHidesOnDeactivate:false];
-            let _: () = msg_send![&*win,setBecomesKeyOnlyIfNeeded:true];
+            let _: () = msg_send![&*win,setBecomesKeyOnlyIfNeeded:!preferences];
+            let _: () = msg_send![&*win,setLevel:if preferences{0isize}else if child{27isize}else if popup{26isize}else{25isize}];
             let _: () =
-                msg_send![&*win,setLevel:if child{27isize}else if popup{26isize}else{25isize}];
-            let _: () = msg_send![&*win,setCollectionBehavior:(1usize|16|64|256)];
+                msg_send![&*win,setCollectionBehavior:if preferences{2usize}else{1usize|16|64|256}];
             let _: () = msg_send![&*win,setHasShadow:popup];
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
-            let _: () = msg_send![&*win,setTitle:&*ns(if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new([None,None])})),initWithFrame:rect(frame)];
+            let _: () = msg_send![&*win,setTitle:&*ns(if preferences {"TenBar 設定"}else if popup {"TenBar Menu"}else{"TenBar"})];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{preferences,popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new([None,None])})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
-            let area: Id = msg_send![raw,initWithRect:NSRect::default(),options:0x281usize,owner:&*view,userInfo:std::ptr::null::<AnyObject>()];
+            let area: Id = msg_send![raw,initWithRect:NSRect::default(),options:if preferences{0x283usize}else{0x281usize},owner:&*view,userInfo:std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&*view,addTrackingArea:&*area];
+            if preferences {
+                let _: () = msg_send![&*win,setAcceptsMouseMovedEvents:true];
+                let _: () = msg_send![&*win,setMinSize:NSSize::new(540.,400.)];
+                let center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+                let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceBlur:),name:&*ns("NSWindowDidResignKeyNotification"),object:&*win];
+                let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceSizeChanged:),name:&*ns("NSWindowDidResizeNotification"),object:&*win];
+            }
             if !popup {
                 let types: Id = msg_send![class!(NSArray),arrayWithObject:&*ns("public.file-url")];
                 let _: () = msg_send![&*view,registerForDraggedTypes:&*types];
@@ -242,7 +306,11 @@ impl Panel {
                 let _: () = msg_send![&*field,setUsesSingleLineMode:true];
                 let _: () = msg_send![&*field,setFont:&*paint::font(15.,false)];
                 let _: () = msg_send![&*field,setTextColor:&*paint::color(0x151515)];
-                let _: () = msg_send![&*field,setAccessibilityLabel:&*ns("ここに入力して検索")];
+                let _: () = msg_send![&*field,setAccessibilityLabel:&*ns(if preferences{"設定の検索"}else{"ここに入力して検索"})];
+                if preferences {
+                    let _: () = msg_send![&*field,setPlaceholderString:&*ns("設定の検索")];
+                    let _: () = msg_send![&*field,setFont:&*paint::font(14.,false)];
+                }
                 let appearance: Id =
                     msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
                 let _: () = msg_send![&*field,setAppearance:&*appearance];
@@ -361,6 +429,9 @@ impl Panel {
     pub fn show(&self, focus: bool) {
         unsafe {
             if focus {
+                if self.view.ivars().preferences && self.win.isMiniaturized() {
+                    let _: () = msg_send![&*self.win,deminiaturize:std::ptr::null::<AnyObject>()];
+                }
                 let _: () =
                     msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
                 let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
@@ -398,6 +469,42 @@ impl Panel {
             }
         }
     }
+    pub fn field_frame(&self, frame: Option<Rect>) {
+        unsafe {
+            if let Some(b) = frame {
+                let _: () = msg_send![&*self.field,setFrame:rect(b)];
+            }
+            let _: () = msg_send![&*self.field,setHidden:frame.is_none()];
+        }
+    }
+    pub fn filter_focus(&self, editing: bool) {
+        unsafe {
+            if editing {
+                let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.field];
+            } else {
+                let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    pub fn test_filter(&self, s: &str) {
+        unsafe {
+            let _: () = msg_send![&*self.field,setStringValue:&*ns(s)];
+        }
+    }
+    pub fn clear_filter(&self) {
+        unsafe {
+            let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
+        }
+    }
+    pub fn refresh_frame(&mut self) {
+        self.frame = crate::mac::bounds(self.win.frame());
+    }
+    pub fn minimize(&self) {
+        unsafe {
+            let _: () = msg_send![&*self.win,miniaturize:std::ptr::null::<AnyObject>()];
+        }
+    }
     pub fn text(&self) -> String {
         unsafe {
             let text: Retained<NSString> = msg_send![&*self.field, stringValue];
@@ -408,6 +515,12 @@ impl Panel {
         unsafe {
             let _: () = msg_send![&*self.win,setAlphaValue:if transparent {0.0f64}else{1.0f64}];
             let _: () = msg_send![&*self.win,setIgnoresMouseEvents:transparent];
+        }
+    }
+    pub fn tooltip(&self, name: Option<&str>) {
+        unsafe {
+            let text = name.map(ns);
+            let _: () = msg_send![&*self.view,setToolTip:text.as_deref()];
         }
     }
     pub fn hide(&self) {
