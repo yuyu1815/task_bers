@@ -394,3 +394,86 @@ fn screen_corners_are_targets_but_dragging_beyond_cancels() {
         assert_eq!(button_at(&cells, bar, bar.w + 1., bar.h), None);
     }
 }
+
+pub fn near(a: Rect, b: Rect, tolerance: f64) -> bool {
+    (a.x - b.x).abs() <= tolerance
+        && (a.y - b.y).abs() <= tolerance
+        && (a.w - b.w).abs() <= tolerance
+        && (a.h - b.h).abs() <= tolerance
+}
+
+/// AX and Quartz both use top-left coordinates. Only a window filling the
+/// system's own visible work area is eligible, never a custom size or a
+/// window on another screen. Subtract only the overlapping strip.
+pub fn fit_maximized(window: Rect, visible: Rect, bar: Rect, edge: Edge) -> Option<Rect> {
+    if !near(window, visible, 2.) {
+        return None;
+    }
+    let mut next = visible;
+    let x = (visible.x + visible.w).min(bar.x + bar.w) - visible.x.max(bar.x);
+    let y = (visible.y + visible.h).min(bar.y + bar.h) - visible.y.max(bar.y);
+    if x <= 1. || y <= 1. {
+        return None;
+    }
+    if edge.vertical() {
+        if y + 2. < visible.h || x > bar.w {
+            return None;
+        }
+        if edge == Edge::Left {
+            next.x += x;
+        }
+        next.w -= x;
+    } else {
+        if x + 2. < visible.w || y > bar.h {
+            return None;
+        }
+        if edge == Edge::Top {
+            next.y += y;
+        }
+        next.h -= y;
+    }
+    (next.w >= 320. && next.h >= 200.).then_some(next)
+}
+#[test]
+fn fit_only_overlapping_maximized_windows() {
+    let max = r(-1680., 30., 1680., 1020.);
+    for (side, bar, expected) in [
+        (
+            Edge::Bottom,
+            r(-1680., 1010., 1680., 40.),
+            r(-1680., 30., 1680., 980.),
+        ),
+        (
+            Edge::Top,
+            r(-1680., 30., 1680., 40.),
+            r(-1680., 70., 1680., 980.),
+        ),
+        (
+            Edge::Left,
+            r(-1680., 30., 64., 1020.),
+            r(-1616., 30., 1616., 1020.),
+        ),
+        (
+            Edge::Right,
+            r(-64., 30., 64., 1020.),
+            r(-1680., 30., 1616., 1020.),
+        ),
+    ] {
+        assert_eq!(fit_maximized(max, max, bar, side), Some(expected));
+        assert_eq!(fit_maximized(expected, max, bar, side), None);
+        assert_eq!(fit_maximized(max.inset(15.), max, bar, side), None);
+        assert_eq!(
+            fit_maximized(r(0., 30., 1680., 1020.), max, bar, side),
+            None
+        );
+        assert_eq!(
+            fit_maximized(r(-1680., 0., 1680., 1050.), max, bar, side),
+            None
+        );
+    }
+    let dock = r(-1680., 30., 1680., 956.);
+    assert_eq!(
+        fit_maximized(dock, dock, r(-1680., 1010., 1680., 40.), Edge::Bottom),
+        None
+    );
+}

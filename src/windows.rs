@@ -1,6 +1,8 @@
 //! Only public APIs. Accessibility handles remain on the UI thread. Preview
 //! images are retained in memory only while the corresponding flyout exists.
+mod area;
 use crate::mac::{Id, array, get, ns, string};
+pub use area::WorkArea;
 use block2::RcBlock;
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSSize, NSString};
@@ -109,7 +111,7 @@ pub struct Window {
     pub title: String,
     pub id: u32,
     pub minimized: bool,
-    pub size: (f64, f64),
+    pub frame: tenbar::layout::Rect,
 }
 impl Window {
     pub fn token(&self) -> u64 {
@@ -142,7 +144,7 @@ fn visible(pids: &[i32]) -> HashMap<i32, Vec<Window>> {
                 title: get(&w, "kCGWindowName").map_or_else(String::new, |s| string(&s)),
                 id: number(&w, "kCGWindowNumber") as u32,
                 minimized: false,
-                size: (bounds.w, bounds.h),
+                frame: bounds,
             });
         }
         result
@@ -187,9 +189,18 @@ fn with_accessibility(pid: i32, mut onscreen: Vec<Window>) -> Vec<Window> {
                 .attr("AXTitle")
                 .map_or_else(String::new, |s| string(&*s.0.cast::<AnyObject>()));
             let minimized = w.flag("AXMinimized");
+            let frame = if !minimized && onscreen.len() > 1 {
+                w.frame()
+            } else {
+                None
+            };
             let index = onscreen
                 .iter()
-                .position(|v| v.title == title)
+                .position(|v| {
+                    frame.is_some_and(|f| tenbar::layout::near(f, v.frame, 2.))
+                        && (v.title == title || v.title.is_empty())
+                })
+                .or_else(|| onscreen.iter().position(|v| v.title == title))
                 .or_else(|| onscreen.iter().position(|v| v.title.is_empty()));
             let mut win = if !minimized && let Some(j) = index {
                 onscreen.remove(j)
@@ -199,7 +210,7 @@ fn with_accessibility(pid: i32, mut onscreen: Vec<Window>) -> Vec<Window> {
                     title: String::new(),
                     minimized,
                     id: 0,
-                    size: (0., 0.),
+                    frame: Default::default(),
                 }
             };
             win.ax = Some(w);
@@ -243,7 +254,7 @@ pub fn capture(wins: &[Window], send: Sender<Preview>) {
     let wanted: Vec<_> = wins
         .iter()
         .filter(|w| w.id != 0)
-        .map(|w| (w.id, w.size))
+        .map(|w| (w.id, (w.frame.w, w.frame.h)))
         .collect();
     if wanted.is_empty() || !screen_access() {
         return;

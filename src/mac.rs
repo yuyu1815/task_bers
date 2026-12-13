@@ -296,3 +296,22 @@ pub fn guide() -> bool {
         msg_send![&*workspace(),openURL:&*url]
     }
 }
+
+/// Convert AppKit bottom-left coordinates to the top-left system AX uses.
+pub fn quartz_work_area(display: u32, bar: Rect) -> Option<(Rect, Rect)> {
+    unsafe {
+        let screens: Id = msg_send![class!(NSScreen), screens];
+        let list = array(&screens);
+        let main = bounds(msg_send![&**list.first()?, frame]);
+        let convert = |b: Rect| r(b.x, main.h - b.y - b.h, b.w, b.h);
+        for screen in &list {
+            let info: Id = msg_send![&**screen, deviceDescription];
+            let id: u32 = msg_send![&*get(&info, "NSScreenNumber")?, unsignedIntValue];
+            if display == 0 || display == id {
+                let visible = bounds(msg_send![&**screen, visibleFrame]);
+                return Some((convert(visible), convert(bar)));
+            }
+        }
+        None
+    }
+}

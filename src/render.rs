@@ -448,9 +448,9 @@ impl Bar {
         if let Some(win) = &c.window
             && let Some(img) = self.images.get(&win.id)
         {
-            let scale = (body.w / win.size.0).min(body.h / win.size.1);
+            let scale = (body.w / win.frame.w).min(body.h / win.frame.h);
             s.image(
-                body.center(win.size.0 * scale, win.size.1 * scale),
+                body.center(win.frame.w * scale, win.frame.h * scale),
                 img.clone(),
             );
         } else {

@@ -78,6 +78,7 @@ pub enum OptionKey {
     Small,
     Auto,
     Fullscreen,
+    Fit,
     Light,
     Transparent,
     Expand,
@@ -151,6 +152,8 @@ pub struct Bar {
     last_mouse: (f64, f64),
     hover_done: bool,
     cycle: tenbar::window_order::Cycle,
+    work_area: windows::WorkArea,
+    fitted_at: Instant,
     pub window_counts: HashMap<i32, usize>,
     timer: Option<Id>,
     idle: bool,
@@ -254,6 +257,8 @@ impl Bar {
             last_mouse: (-1., -1.),
             hover_done: false,
             cycle: Default::default(),
+            work_area: Default::default(),
+            fitted_at: now,
             window_counts: HashMap::new(),
             timer: None,
             idle: false,
@@ -297,6 +302,9 @@ impl Bar {
         if !self.demo {
             self.bar
                 .material(self.config.light, self.config.transparent)
+        }
+        if !self.config.fit_windows || self.config.auto_hide {
+            self.work_area.restore()
         }
         self.bar.fullscreen_strip(self.hidden && self.full);
         self.bar
@@ -966,6 +974,19 @@ impl Bar {
                 self.check_permissions = now - Duration::from_secs(3)
             }
             self.active = front;
+            if self.config.fit_windows
+                && !self.config.auto_hide
+                && self.ax
+                && !self.hidden
+                && !self.full
+                && self.fly == Fly::None
+                && self.down.is_none()
+                && self.fitted_at.elapsed() >= Duration::from_secs(1)
+            {
+                self.fitted_at = now;
+                self.work_area
+                    .update(&self.config, self.bar.frame, self.active);
+            }
             if changed && self.down.is_none() {
                 if self.fly == Fly::Navigate {
                     self.dismiss();
@@ -1013,7 +1034,12 @@ impl Bar {
                 self.screen = screen;
                 self.layout()
             }
-            self.ax = windows::trusted();
+            let trusted = windows::trusted();
+            if self.ax && !trusted {
+                // No more AX calls, even for a previously adjusted window.
+                self.work_area = Default::default();
+            }
+            self.ax = trusted;
             self.capture = windows::screen_access();
             self.have_keys = keys::refresh(self.config.win_key);
             if self.fly == Fly::Actions {
@@ -1345,10 +1371,14 @@ impl Bar {
             }
         }
     }
-    pub fn quit(&mut self) {
+    pub fn restore_windows(&mut self) {
+        self.work_area.restore();
         if self.showing_desktop() {
             self.restore_desktop()
         }
+    }
+    pub fn quit(&mut self) {
+        self.restore_windows();
         self.dismiss();
         self.bar.hide();
         unsafe {
@@ -1770,7 +1800,7 @@ pub fn check_capture() -> Result<(), String> {
         title: String::new(),
         minimized: false,
         id,
-        size: (frame.w, frame.h),
+        frame,
     };
     let (tx, rx) = mpsc::channel();
     windows::capture(&[own], tx);

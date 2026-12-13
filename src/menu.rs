@@ -416,6 +416,7 @@ impl Bar {
             ("透明効果", Transparent, c.transparent),
             ("タスク バーを自動的に隠す", Auto, c.auto_hide),
             ("フルスクリーン時は隠す", Fullscreen, c.hide_fullscreen),
+            ("最大化した窓をバー内に収める", Fit, c.fit_windows),
             ("タスク バーを固定する", Lock, c.locked),
         ] {
             rows.push(self.row(s, Command::Action(Hit::Toggle(k)), on));
@@ -444,6 +445,7 @@ impl Bar {
             Small => &mut c.small,
             Auto => &mut c.auto_hide,
             Fullscreen => &mut c.hide_fullscreen,
+            Fit => &mut c.fit_windows,
             Light => &mut c.light,
             Transparent => &mut c.transparent,
             Expand => &mut c.quick_expanded,
@@ -454,6 +456,19 @@ impl Bar {
             View => &mut c.show_view,
             Lock => &mut c.locked,
         };
+        if k == Fit && !*flag {
+            if !self.ax {
+                self.message("アクセシビリティを許可してから設定できます");
+                return;
+            }
+            if !mac::confirm(
+                "最大化した窓を調整しますか？",
+                "バーに重なる手前の最大化した窓を縮めます。手で移動した窓やフルスクリーンは対象外です。自動非表示の間は調整しません。",
+                "有効にする",
+            ) {
+                return;
+            }
+        }
         *flag = !*flag;
         if self.fly == Fly::Actions {
             self.refresh_actions()

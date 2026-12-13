@@ -74,6 +74,18 @@ define_class!(
         fn exited(&self,_event:&NSEvent){dispatch(Event::Tick)}
         #[unsafe(method(onWorkspace:))]
         fn workspace_changed(&self,_note:&AnyObject){dispatch(Event::Workspace)}
+        #[unsafe(method(onExit:))]
+        fn exit(&self,_note:&AnyObject){
+            // A quit requested through the app already restored these windows
+            // before asking AppKit to terminate. Only handle external quits here.
+            crate::STATE.with(|state| {
+                if let Ok(mut state) = state.try_borrow_mut()
+                    && let Some(bar) = state.as_mut()
+                {
+                    bar.restore_windows()
+                }
+            });
+        }
         #[unsafe(method(onTimer:))]
         fn on_timer(&self,_timer:&AnyObject){dispatch(Event::Tick)}
     }
@@ -355,6 +367,8 @@ impl Panel {
     }
     pub fn observe(&self) {
         unsafe {
+            let app_center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![&*app_center,addObserver:&*self.view,selector:sel!(onExit:),name:&*ns("NSApplicationWillTerminateNotification"),object:std::ptr::null::<AnyObject>()];
             let center: Id = msg_send![&*crate::mac::workspace(), notificationCenter];
             for event in [
                 "LaunchApplication",
