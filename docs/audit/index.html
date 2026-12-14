@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Windows 10 と TenBar　｜　画面で見る変更点</title>
+<style>
+*{box-sizing:border-box}
+:root{--navy:#153450;--blue:#0065af;--ink:#172c3d;--line:#d6e0e8;--muted:#506779;--ice:#f1f6fb;color-scheme:light}
+body{font:15px/1.75 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;color:var(--ink);margin:0;background:var(--ice)}
+main{max-width:1160px;margin:auto;padding:0 28px}
+a{color:var(--blue);text-underline-offset:4px}
+a:focus-visible,button:focus-visible{outline:3px solid #f4bc33;outline-offset:-3px}
+header,nav,.intro,.head,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:24px 0 16px}
+.logo{font-weight:750;font-size:25px;color:var(--navy);letter-spacing:-.6px}
+.logo span{font-size:15px;font-weight:500;letter-spacing:0;margin-left:18px;color:var(--muted)}
+nav{gap:0;background:var(--navy);display:grid;grid-template-columns:repeat(5,1fr)}
+button{border:none;background:none;font:inherit;color:inherit;cursor:pointer}
+nav button{padding:11px 5px;color:#eff7ff;border-bottom:3px solid transparent;font-weight:550}
+nav button[aria-selected=true]{background:#006abd;color:white;border-color:#58c1ff}
+nav button:hover{background:#095688}
+nav b{color:#a8d9ff;font-size:12px;margin-right:10px;font-variant-numeric:tabular-nums}
+article{background:white;border:1px solid var(--line);border-top:none;padding:25px 32px 20px}
+[hidden]{display:none!important}
+h1,h2,p,figure{margin:0}
+h1{font-size:clamp(21px,2.6vw,29px);line-height:1.4;letter-spacing:-1px;font-weight:650}
+h2{font-size:17px;line-height:1.5}
+.intro{margin-bottom:22px}
+.intro a{white-space:nowrap}
+aside{border-left:3px solid #3793d6;padding-left:12px;font-size:13px;color:var(--muted);margin-top:22px}
+.pair,.three{display:grid;gap:20px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tray{grid-template-columns:minmax(0,33%) minmax(0,67%)}
+.old,.new{font-weight:650;font-size:13px;padding:4px 11px;margin-right:10px;background:#e9eef3;color:var(--muted)}
+.new{background:#dcefff;color:#005998}
+figure{border:1px solid var(--line);padding:15px;min-width:0}
+figcaption{margin-bottom:10px;font-weight:600;display:flex;align-items:center}
+figure p{margin-top:12px;font-size:14px;color:#344f66}
+figure a{display:block}
+img{max-width:100%;display:block;height:auto;max-height:315px;object-fit:contain;margin:auto}
+.stage{background:var(--ice);display:grid;place-items:center;gap:10px;padding:15px;min-height:234px}
+.stage img{box-shadow:0 4px 14px #12345520}
+.tray .stage{padding:9px}
+.foot{display:flex;align-items:center;gap:15px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:15px;margin-top:18px}
+.foot a{font-size:14px}
+.three{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:22px}
+.three p{font-size:14px;color:var(--muted)}
+.three h2{color:var(--navy);margin-bottom:5px}
+.together{display:grid;gap:14px;grid-template-columns:35% 65%;align-items:center;width:96%}
+.together img{max-height:245px}
+.bar{display:grid;gap:10px}
+.bar>div{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center}
+.bar img{margin:0}
+.meter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px;padding:22px;margin:23px 0 0;background:var(--ice)}
+.meter figure{border:none;padding:0}
+.meter h2{margin-bottom:16px}
+.gap{display:grid;grid-template-columns:112px 1fr 91px;align-items:center;gap:10px;font-size:14px;line-height:2.5}
+.gap i{background:#98a9b8;height:14px;display:block;width:var(--width)}
+.gap:nth-of-type(2) i{background:#006fc4}
+.gap:nth-of-type(3) i{background:#16806b}
+.gap b{font-variant-numeric:tabular-nums;text-align:right}
+.small{font-size:12px;color:var(--muted)}
+.list{border-top:1px solid var(--line)}
+.list>div{display:grid;grid-template-columns:65px minmax(130px,23%) 1fr;align-items:center;gap:14px;padding:15px 8px;border-bottom:1px solid var(--line)}
+.list span{font-weight:600;color:#10694d;background:#e5f6ec;padding:4px;font-size:12px;text-align:center}
+.list span.wait{background:#fff2d9;color:#82520d}
+.list span.next{background:#edf2f7;color:#42586c}
+.list p{font-size:14px}
+footer{color:var(--muted);font-size:12px;padding:13px 0 22px}
+dialog{padding:0;max-width:97vw;max-height:96vh;border:0;background:var(--navy);color:white}
+dialog::backdrop{background:#112638bf}
+dialog img{max-height:calc(95vh - 50px);max-width:95vw}
+dialog button{display:block;margin-left:auto;padding:9px 17px}
+dialog button:hover{background:#a92436}
+article img{cursor:zoom-in}
+@media(max-width:900px){
+main{padding:0 14px}article{padding:19px}.pair,.meter{gap:12px}.meter{grid-template-columns:1fr}.stage{padding:10px;min-height:185px}
+.tray{grid-template-columns:1fr 1.6fr}.three{gap:15px}.together{grid-template-columns:1fr;width:100%}.together img{max-height:158px}
+}
+@media(max-width:675px){
+body{font-size:14px}main{padding:0 9px}header{padding:10px 4px}.logo{font-size:20px}.logo span{display:none}
+nav button{font-size:12px;padding:7px 0}nav b{display:block;line-height:1.3;margin:0}
+article{padding:18px 11px}.intro{align-items:start;flex-direction:column;gap:5px}.pair,.three,.meter{grid-template-columns:1fr}
+.stage{min-height:0}figure{padding:10px}.three{margin-top:15px}.three h2,.list h2{font-size:15px}
+.gap{grid-template-columns:88px 1fr 75px;gap:6px;font-size:12px}.meter{padding:12px}.bar>div{display:block}.bar img{margin-top:9px}
+.list>div{grid-template-columns:55px 1fr;gap:6px 12px;padding:12px 0}.list p{grid-column:1/-1}.list span{font-size:11px}
+footer{display:block}.together{grid-template-columns:35% 65%;width:95%}
+}
+</style>
+<main>
+<header><div class="logo">TenBar<span>Windows 10 と見比べる　／　0.2.0 → 0.3.0</span></div><a href="../guide.html">図で見る操作ガイド ↗</a></header>
+<nav role="tablist" aria-label="比較する場所">
+<button id="tab-tray" role="tab" aria-controls="tray" aria-selected="true"><b>01</b>通知領域</button>
+<button id="tab-settings" role="tab" aria-controls="settings"><b>02</b>設定</button>
+<button id="tab-bar" role="tab" aria-controls="bar"><b>03</b>バーの幅</button>
+<button id="tab-sound" role="tab" aria-controls="sound"><b>04</b>音量</button>
+<button id="tab-gaps" role="tab" aria-controls="gaps"><b>05</b>残る差</button>
+</nav>
+<article id="tray" role="tabpanel" aria-labelledby="tab-tray">
+<div class="intro"><h1>時計の横に置くものを選べます</h1><a href="../guide.html#drag">移動を試す手順 →</a></div>
+<div class="pair tray">
+<figure><figcaption><span class="old">0.2.0</span>固定の6項目</figcaption>
+<div class="stage"><img src="before/tray.png" alt="旧版の固定リンク"></div>
+<p>∧ を押すと、決まった設定へのリンクが開きました。</p></figure>
+<figure><figcaption><span class="new">0.3.0</span>∧ とバーの間をドラッグで往復</figcaption>
+<div class="stage"><img src="../tray-flow.png" alt="メールのアイコンを∧へ追加し、時計の横にドラッグする"></div>
+<p>左のピンが残り、右の並び順や表示場所も次回の起動時に戻ります。</p></figure>
+</div>
+<div class="three">
+<div><h2>アプリを開きたい</h2><p>アイコンを右クリック →「通知領域に追加」。追加の許可は不要です。</p></div>
+<div><h2>上部のメニューを使いたい</h2><p>通知領域 →「Mac のメニューバーから追加」。対応項目にはアクセシビリティを使います。</p></div>
+<div><h2>置き場所を戻したい</h2><p>∧ に戻すか、右クリックで削除します。アプリ本体は残ります。</p></div>
+</div>
+<aside>Mac 上部の項目は、提供元アプリのアイコンから呼び出します。元の絵柄は上部に残り、上部でメニューが開く場合があります。</aside>
+<div class="foot"><a href="../guide.html#mac">Mac 上部から追加する</a><a href="https://support.microsoft.com/ja-jp/windows/experience/personalization/customize-the-taskbar-in-windows">Microsoft の通知領域の説明 ↗</a></div>
+</article>
+<article id="settings" role="tabpanel" aria-labelledby="tab-settings">
+<div class="intro"><h1>右クリックから設定画面へ</h1><a href="../guide.html#settings">設定の操作ガイド →</a></div>
+<div class="pair tray">
+<figure><figcaption><span class="old">0.2.0</span>長いメニュー</figcaption>
+<div class="stage"><img src="before/settings.png" alt="旧版の右クリックメニュー"></div></figure>
+<figure><figcaption><span class="new">0.3.0</span>設定を開いたままバーを確認</figcaption>
+<div class="stage"><div class="together"><img src="../settings.png" alt="短いメニューのタスク バーの設定"><img src="../preferences.png" alt="新しい設定ウィンドウ"></div></div>
+<p>左にカテゴリ、右にスイッチと選択欄。設定はすぐに反映します。最小化したらバーの青い歯車で元のページに戻れます。</p></figure>
+</div>
+<div class="three">
+<div><h2>スタート → 歯車</h2><p>ホームから7つのカテゴリを選べます。</p></div>
+<div><h2>設定で ⌘ ＋ F</h2><p>「時計」や「音量」と入力して探せます。</p></div>
+<div><h2>スタートで「通知領域」</h2><p>そのまま Enter で該当ページに移動します。</p></div>
+</div>
+<div class="foot"><a href="../settings-home.png">ホーム</a><a href="../icons.png">置き場所と順番</a><a href="../systems.png">オンとオフ</a><a href="../extras.png">Mac 上部の項目</a><a href="https://hamachan.info/win10/win/tuti.html">日本語版 Windows 10 の比較例 ↗</a></div>
+</article>
+<article id="bar" role="tabpanel" aria-labelledby="tab-bar">
+<div class="intro"><h1>バーの高さをそろえて比較</h1><a href="../taskbar-area.png">設置する画面と位置 →</a></div>
+<div class="bar">
+<div><span class="old">0.2.0</span><img src="before/bar.png" alt="旧版のバー全体"></div>
+<div><span class="new">0.3.0</span><img src="../bar.png" alt="新版のバー全体"></div>
+</div>
+<div class="meter">
+<figure><h2>通信から吹き出しまでの間隔</h2>
+<div class="gap">旧 TenBar<i style="--width:98.7%"></i><b>187.5</b></div>
+<div class="gap">新 TenBar<i style="--width:81.3%"></i><b>154.5</b></div>
+<div class="gap">Windows 10<i style="--width:78.6%"></i><b>147〜151.6</b></div>
+<p>アイコンの中心間で33 pt 縮まりました。</p>
+</figure>
+<figure><h2>同じ縮尺の右端</h2><div class="bar">
+<div><span class="old">0.2.0</span><img src="before/right.png" alt="旧右端は幅255"></div>
+<div><span class="new">0.3.0</span><img src="../right.png" alt="新右端は幅217"></div></div>
+<p>全幅は255 → 217 pt。入力・時計・通知の周りを詰めました。</p></figure>
+</div>
+<aside>左の旗は幅18 → 16 pt。検索欄の幅288 ptとスタートの押せる範囲48 ptは維持しています。比較基準はバー高40。TenBar は pt、Windows の公開画像は px。文字の縁や倍率で数 px の誤差があります。</aside>
+<div class="foot"><a href="https://hamachan.info/win10/win/kensaku.html">左端の比較例 ↗</a><a href="https://dynabook.com/assistpc/faq/pcdata2/018085.htm">通知領域の比較例 ↗</a></div>
+</article>
+<article id="sound" role="tabpanel" aria-labelledby="tab-sound">
+<div class="intro"><h1>スピーカーを押して再生先を確認</h1></div>
+<div class="pair">
+<figure><figcaption><span class="old">0.2.0</span>設定へのリンクと音量</figcaption>
+<div class="stage"><img src="before/sound.png" alt="旧版の音量"></div>
+<p>上段は「サウンド設定」への入口。幅344 × 高さ118。</p></figure>
+<figure><figcaption><span class="new">0.3.0</span>出力先とスライダー</figcaption>
+<div class="stage"><img src="../sound.png" alt="出力先の名前と音量を表示"><img src="../outputs.png" alt="現在の出力先の横にはチェック印"></div>
+<p>上段の機器名から選択できます。音量パネルは360 × 100。</p></figure>
+</div>
+<aside>スライダーは左右の矢印でも調整できます。Mac 側の音量が固定のときは機器側で調整します。ここでの機器名と数値は操作見本です。</aside>
+<div class="foot"><a href="https://cdn-ak.f.st-hatena.com/images/fotolife/T/Twogie-M/20230525/20230525155845.png">Windows 10 の音量表示の比較例 ↗</a></div>
+</article>
+<article id="gaps" role="tabpanel" aria-labelledby="tab-gaps">
+<div class="intro"><h1>実機で確認したこと、残る違い</h1></div>
+<div class="list">
+<div><span>確認済</span><h2>設定とトレイ</h2><p>試験用のアプリで追加・移動・削除・再起動後の復元、検索・最小化・復帰を確認しました。</p></div>
+<div><span>確認済</span><h2>音量の表示</h2><p>現在の機器と出力先の一覧を実機で確認しました。機器の切り替えと音量変更は模擬データでの確認です。</p></div>
+<div><span class="wait">要実機</span><h2>上部メニューと電源</h2><p>項目の保存と再選択を模擬データで確認。実際の外部メニューは権限が必要で未検証です。内蔵電池も対応機での確認が残ります。</p></div>
+<div><span class="next">差あり</span><h2>複数の窓</h2><p>同じアプリの窓は1つのボタンにまとまります。個々の切り替えや閉じる操作にはアクセシビリティが必要です。</p></div>
+<div><span class="next">差あり</span><h2>通知と複数画面</h2><p>ほかのアプリの通知本文や予定は表示しません。バーは選んだ1画面に設置します。</p></div>
+<div><span class="next">差あり</span><h2>スタートと検索</h2><p>タイルのフォルダー化、ライブ更新、ファイルの全文検索、仮想デスクトップの管理は未対応です。</p></div>
+</div>
+<aside>調査対象にエクスプローラーとタスク マネージャーの再実装は含めていません。</aside>
+<div class="foot"><a href="https://github.com/yuyu1815/task_bers/tree/v0.3.0/docs/audit">詳細な調査記録を読む ↗</a></div>
+</article>
+<footer><span>TenBar の画面は操作見本です。画像を押すと拡大します。</span><span>← → でページを移動</span></footer>
+</main>
+<dialog aria-label="図の拡大表示"><button type="button">閉じる　×</button><img alt=""></dialog>
+<script>
+const tabs=Array.from(document.querySelectorAll('nav button'));
+const dialog=document.querySelector('dialog');
+function show(index,focus=false){
+  const selected=((index%tabs.length)+tabs.length)%tabs.length;
+  tabs.forEach((tab,i)=>{
+    const active=i===selected;
+    tab.tabIndex=active?0:-1;
+    tab.setAttribute('aria-selected',String(active));
+    document.getElementById(tab.getAttribute('aria-controls')).hidden=!active;
+  });
+  if(focus)tabs[selected].focus();
+}
+tabs.forEach((tab,i)=>{tab.onclick=()=>show(i,true)});
+document.onkeydown=e=>{
+  if(dialog.open||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+    e.preventDefault();
+    const i=tabs.findIndex(tab=>tab.tabIndex===0);
+    show(i+(e.key==='ArrowRight'?1:-1),true);
+  }
+};
+for(const image of document.querySelectorAll('article img')){
+  const button=document.createElement('button');
+  button.type='button';button.style.cssText='padding:0;min-width:0;display:block;text-align:left';
+  button.setAttribute('aria-label',image.alt+'を拡大');
+  image.replaceWith(button);button.append(image);
+  button.onclick=()=>{
+    const large=dialog.querySelector('img');
+    large.src=image.src;large.alt=image.alt;dialog.showModal();
+  };
+}
+dialog.onclick=()=>dialog.close();
+show(Math.max(0,tabs.findIndex(tab=>tab.getAttribute('aria-controls')===location.hash.slice(1))));
+</script>
+</html>
