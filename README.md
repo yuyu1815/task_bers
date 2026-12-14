@@ -37,7 +37,9 @@ macOS 14 以降で動く、Rust と AppKit 製の Windows 10 風タスクバー�
 
 ### Mac の上部メニューを呼び出す
 
-**設定 → 通知領域 → Mac のメニューバーから追加 → 項目を調べる → 使う項目だけオン**。TenBar の「アクセシビリティ」が必要です。画面収録は使いません。
+![TenBar のアクセシビリティを許可 → 項目を調べる → 使う項目だけオン。テスト項目を追加したときの操作見本](docs/menu-flow.png)
+
+**Ctrl ＋ Esc → メニューバー → Enter** でこの画面に移動できます。項目を提供するアプリを起動してから「項目を調べる」を押します。TenBar の「アクセシビリティ」が必要です。画面収録は使いません。
 
 - 元のアイコンは上部に残ります。TenBar では提供元のアプリアイコンを表示します。クリックすると元の項目が反応し、メニューが上部で開く場合があります。
 - [AXExtrasMenuBar](https://developer.apple.com/documentation/applicationservices/kaxextrasmenubarattribute) と、提供元が公開する[操作](https://developer.apple.com/documentation/applicationservices/1462053-axuielementcopyactionnames?language=objc)を使います。「項目を調べる」を押したときに候補を探し、呼び出すときに対象を再確認します。対応していない項目は表示しません。

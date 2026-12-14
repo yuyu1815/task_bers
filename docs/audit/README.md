@@ -29,6 +29,8 @@
 | Mac 上部の項目を操作 | 設定 → 通知領域 → Mac のメニューバーから追加 → 項目を調べる | TenBar のアクセシビリティが必要。[上部の項目](https://developer.apple.com/documentation/applicationservices/kaxextrasmenubarattribute)と[操作](https://developer.apple.com/documentation/applicationservices/1462053-axuielementcopyactionnames?language=objc)が公開され、対象を一意に判別できたときだけ利用 |
 | どちらのボタンも並べ替える | ∧ と時計の横をドラッグ、または設定の ↑ ↓ | 幅が足りない分は一時的に ∧ へ |
 
+![上部メニュー連携の操作見本。許可前のリンク、テスト項目をオンにした画面、時計の横に出たボタン](../menu-flow.png)
+
 提供元のアイコン・メニュー自体は Mac 上部に残ります。TenBar 側は提供元アプリのアイコンです。上部でメニューが開く場合があります。識別子が安定しない単独の項目は、再起動時に選び直します。位置や変化するタイトルを手がかりに別の項目を押すことはありません。
 
 ## 設定の入口

@@ -1,8 +1,9 @@
 //! Exercise the same views and event handlers as the live Settings window.
 //! Only the fixture model is mutated. No applications or permissions are opened.
 use super::*;
-pub(crate) fn run() {
+pub(crate) fn run(time: tenbar::calendar::Date) {
     let mut bar = Bar::new(std::path::PathBuf::new(), true);
+    bar.time = time;
     bar.screen = r(0., 0., 1200., 800.);
     bar.settings_menu();
     let menu = bar.pop.illustration();
@@ -235,6 +236,7 @@ fn check_links(p: &mut Preferences, bar: &mut Bar) {
         p.extras = vec![src.clone()];
         p.visit(bar, Page::Extras, false);
         assert_eq!(find(p), None);
+        let before = (!src.temporary()).then(|| p.panel.illustration());
         bar.ax = true;
         p.refresh(bar);
         let row = find(p).unwrap();
@@ -248,6 +250,9 @@ fn check_links(p: &mut Preferences, bar: &mut Bar) {
         assert_eq!(bar.config.pins, original.pins);
         assert!(bar.config.tray[i].visible);
         assert!(matches!(p.rows[row].kind, Kind::Indicator { on: true, .. }));
+        if let Some(before) = before {
+            menu_path(before, p.panel.illustration(), bar, i);
+        }
         // Only a stable identifier can be used after settings are read back.
         let saved = serde_json::to_vec(&bar.config).unwrap();
         bar.config = serde_json::from_slice(&saved).unwrap();
@@ -273,6 +278,59 @@ fn check_links(p: &mut Preferences, bar: &mut Bar) {
         assert!(p.extras.is_empty());
     }
     bar.ax = old_ax;
+}
+
+// Illustrate a fixture before and after selecting a menu extra. Derive the
+// destination from the registered cell so a missing button fails the test.
+fn menu_path(before: mac::Id, selected: mac::Id, b: &Bar, i: usize) {
+    use crate::paint::{Scene, WHITE};
+    use tenbar::layout::Item;
+    let mut frame = Panel::new(true);
+    let mut s = Scene::default();
+    let page = r(0., 0., 1000., 296.);
+    let (blue, ink, gold) = (0x006abb, 0x183552, 0xffc845);
+    s.fill(page, 0xf1f6fb);
+    for (x, n, title) in [
+        (18., "1", "TenBar を許可"),
+        (281., "2", "項目を調べてオンにする"),
+        (716., "3", "時計の横から開く"),
+    ] {
+        s.fill(r(x, 20., 32., 32.), blue);
+        s.center(r(x, 20., 32., 32.), n, WHITE, 18.);
+        s.heading(r(x + 44., 16., 280., 40.), title, ink, 21.);
+    }
+    for x in [264., 698.] {
+        s.fill(r(x, 20., 1., 191.), 0xcbdce9);
+    }
+    s.detail(20., 98., r(11., 179., 226., 41.), before);
+    s.border(r(20., 98., 226., 41.), gold, 2.);
+    s.detail(281., 68., r(12., 177., 401., 102.), selected);
+    s.border(r(287., 74., 114., 34.), gold, 2.);
+    s.border(r(578., 116., 100., 40.), gold, 2.);
+    let left = b.cell(Item::Tray).x;
+    let width = b.bar.frame.w - left;
+    let (_, button) = b.cells.iter().find(|(k, _)| *k == Item::Extra(i)).unwrap();
+    assert!(width <= 282. && button.x >= left);
+    let dx = (849. - width / 2.).round();
+    s.detail(dx, 98., r(left, 0., width, 40.), b.bar.illustration());
+    s.border(r(dx + button.x - left, 98., button.w, 40.), gold, 2.);
+    for (x, w, label) in [
+        (0., 264., "許可済みなら 2 へ"),
+        (264., 434., "「テスト項目」は操作見本です"),
+        (698., 302., "元の項目は Mac 上部に残ります"),
+    ] {
+        s.center(r(x, 176., w, 32.), label, ink, 16.);
+    }
+    s.fill(r(0., 230., 1000., 66.), 0x173955);
+    s.center(
+        r(0., 230., 1000., 66.),
+        "設定　→　通知領域　→　Mac のメニューバーから追加",
+        WHITE,
+        20.,
+    );
+    frame.set(page);
+    frame.update(s);
+    frame.snapshot("target/shots/menu-flow.png");
 }
 
 // A small route map made from the two native views. The detail crops leave

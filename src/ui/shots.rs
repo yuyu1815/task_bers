@@ -157,7 +157,7 @@ pub fn snapshots() {
     start_resize_checks(&mut bar);
     interaction::run(bar.time);
     tray::run(bar.time);
-    crate::preferences::checks::run();
+    crate::preferences::checks::run(bar.time);
 }
 
 /// Use the real tray and permission row. The remaining instructions refer to
