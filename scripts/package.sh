@@ -23,7 +23,7 @@ guide="$app/Contents/Resources/guide"
 mkdir -p "$guide"
 # Ship only the pictures used by the offline guide. Keep README artwork,
 # development captures and any local screenshots out of signed bundles.
-cp docs/guide.html docs/{actions,alphabet,bar,hover,jump,keyboard,peek,rail,right,search,selected,settings,shortcuts,sound,start,tray,view,winx}.png "$guide/"
+cp docs/guide.html docs/{actions,alphabet,bar,extras,hover,icons,jump,keyboard,network,peek,preferences,rail,right,search,search-settings,selected,settings,settings-flow,settings-home,shortcuts,sound,start,systems,taskbar-area,tray-flow,tray-menu,view,winx}.png "$guide/"
 if command -v node >/dev/null; then node tests/guide.mjs "$guide"; fi
 ./scripts/sign.sh "$app"
 if [[ -e dist/TenBar.app ]]; then mv dist/TenBar.app "$stage/previous.app"; fi

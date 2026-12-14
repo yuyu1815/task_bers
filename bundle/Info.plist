@@ -10,12 +10,12 @@
     <key>CFBundleDisplayName</key><string>TenBar</string>
     <key>CFBundleIconFile</key><string>TenBar.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>2</string>
-    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>0.3.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><true/>
-    <key>NSAccessibilityUsageDescription</key><string>ウィンドウの切り替え、最小化、閉じる操作と Windows キー単押しに使用します。</string>
+    <key>NSAccessibilityUsageDescription</key><string>窓の切り替え・最小化・閉じる操作、選択したメニューバー項目の呼び出し、⌘ 単押しに使用します。</string>
     <key>NSInputMonitoringUsageDescription</key><string>⌘ の単押しでスタートを開きます。文字入力を保存しません。</string>
     <key>NSScreenCaptureUsageDescription</key><string>カーソルを合わせたアプリのウィンドウをサムネイルで表示します。</string>
 </dict>

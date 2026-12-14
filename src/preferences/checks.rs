@@ -4,6 +4,8 @@ use super::*;
 pub(crate) fn run() {
     let mut bar = Bar::new(std::path::PathBuf::new(), true);
     bar.screen = r(0., 0., 1200., 800.);
+    bar.settings_menu();
+    let menu = bar.pop.illustration();
     bar.show_preferences(Page::Taskbar);
     let mut p = bar.preferences.take().unwrap();
     p.panel.set(r(0., 0., 1000., 760.));
@@ -22,9 +24,12 @@ pub(crate) fn run() {
     ] {
         p.visit(&bar, page, false);
         p.panel.snapshot(&format!("target/shots/{name}.png"));
+        if page == Page::Area {
+            settings_path(menu.clone(), p.panel.illustration());
+        }
     }
     p.visit(&bar, Page::Taskbar, false);
-    p.scroll_by(&bar, 482.);
+    p.scroll_by(&bar, 454.);
     p.panel.snapshot("target/shots/taskbar-area.png");
     p.scroll_by(&bar, -500.);
     p.perform(&mut bar, Target::Item(7));
@@ -268,4 +273,44 @@ fn check_links(p: &mut Preferences, bar: &mut Bar) {
         assert!(p.extras.is_empty());
     }
     bar.ax = old_ax;
+}
+
+// A small route map made from the two native views. The detail crops leave
+// the remaining controls visible for orientation at inline reading sizes.
+fn settings_path(menu: mac::Id, area: mac::Id) {
+    use crate::paint::{Scene, WHITE};
+    let mut frame = Panel::new(true);
+    let mut s = Scene::default();
+    let page = r(0., 0., 1000., 334.);
+    let (blue, ink, gold) = (0x006abb, 0x183552, 0xffc845);
+    s.fill(page, 0xf1f6fb);
+    for (x, n, label) in [
+        (18., "1", "バーの余白を右クリック"),
+        (353., "2", "左の「通知領域」"),
+        (654., "3", "目的に合わせて選ぶ"),
+    ] {
+        s.fill(r(x, 20., 32., 32.), blue);
+        s.center(r(x, 20., 32., 32.), n, WHITE, 18.);
+        s.heading(r(x + 44., 16., 270., 40.), label, ink, 21.);
+    }
+    s.detail(18., 84., r(0., 154., 298., 155.), menu);
+    s.border(r(20., 122., 294., 36.), gold, 3.);
+    s.detail(353., 68., r(0., 231., 263., 188.), area.clone());
+    s.border(r(357., 178., 255., 48.), gold, 3.);
+    s.detail(654., 68., r(324., 46., 328., 188.), area);
+    s.border(r(665., 128., 307., 113.), gold, 3.);
+    for x in [315., 616.] {
+        s.center(r(x, 129., 38., 64.), "→", blue, 26.);
+    }
+    s.fill(r(0., 272., 1000., 62.), 0x173955);
+    s.glyph("settings", r(106., 290., 26., 26.), WHITE);
+    s.center(
+        r(135., 272., 760., 62.),
+        "スタートの歯車からも開けます。設定の検索は ⌘ ＋ F です。",
+        WHITE,
+        19.,
+    );
+    frame.set(page);
+    frame.update(s);
+    frame.snapshot("target/shots/settings-flow.png");
 }

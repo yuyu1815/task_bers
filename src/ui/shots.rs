@@ -130,6 +130,8 @@ pub fn snapshots() {
     bar.check_group_commands();
     bar.app_menu(bar.apps[0].clone(), None);
     bar.pop.snapshot("target/shots/jump.png");
+    bar.network_menu();
+    bar.pop.snapshot("target/shots/network.png");
     bar.start_menu();
     bar.pop.snapshot("target/shots/winx.png");
     bar.settings_menu();

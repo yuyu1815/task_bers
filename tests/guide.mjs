@@ -35,9 +35,9 @@ function imageSize(file){
   assert.equal(image.toString('ascii',1,4),'PNG');
   return [image.readUInt32BE(16),image.readUInt32BE(20)];
 }
-assert.equal(nav.length,20);
+assert.equal(nav.length,30);
 assert.equal(buttons.length,15);
-assert.equal($('.groups').children.length,4);
+assert.equal($('.groups').children.length,6);
 assert.deepEqual(imageSize('bar'),[1200,40]);
 assert.deepEqual(imageSize('keyboard'),[1200,40]);
 assert.equal(new Set(pages.map(p=>p[0])).size,pages.length);
@@ -90,4 +90,9 @@ if (existsSync(actual)) {
   const nonempty=slots.filter(([, ,i])=>i!==10).map(([x,w])=>[x,w]);
   assert.deepEqual(nonempty,native,'Guide hit areas diverged from the Rust layout');
 }
-console.log('Verified all 20 guide pages, four sections, zoom, keyboard and 15 taskbar targets.');
+console.log('Verified all 30 guide pages, six sections, zoom, keyboard and 15 taskbar targets.');
+for (const [hash,index] of [['#settings',20],['#tray',25],['#mac',28],['#drag',29],['#other',0]]) {
+  elements.clear();
+  runInNewContext(script,{document,location:{hash}});
+  assert.equal($('h2').textContent,pages[index][1],hash);
+}
