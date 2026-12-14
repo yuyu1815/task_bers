@@ -58,7 +58,7 @@ impl Bar {
             match item {
                 Start => s.glyph(
                     "start",
-                    b.center(18., 18.),
+                    b.center(16., 16.),
                     if hovered { 0x29a5f6 } else { t.fg },
                 ),
                 Search if !v && b.w >= 130. => {
@@ -66,22 +66,22 @@ impl Bar {
                     if hovered {
                         s.border(b, if open { BLUE } else { 0x9c9c9c }, 2.)
                     }
-                    s.glyph("search", b.at(13., 11., 18., 18.), 0x232323);
+                    s.glyph("search", b.at(11.5, 12., 16.5, 16.), 0x171717);
                     if self.demo || self.fly != Fly::Search || self.query.is_empty() {
                         s.text(
-                            b.at(43., 0., b.w - 48., b.h),
+                            b.at(38.5, 1., b.w - 45., b.h),
                             if self.fly == Fly::Search && !self.query.is_empty() {
                                 &self.query
                             } else {
                                 "ここに入力して検索"
                             },
-                            0x474747,
-                            14.,
+                            0x202020,
+                            12.75,
                         );
                     }
                 }
                 Search => s.glyph("search", b.center(18., 18.), t.fg),
-                View => s.glyph("view", b.center(21., 21.), t.fg),
+                View => s.task_view(b, t.fg),
                 Tray => s.glyph("tray", b.center(16., 16.), t.fg),
                 Extra(i) => self.draw_indicator(&mut s, i, b, t.fg),
                 Network => s.glyph(self.network.glyph(), b.center(17., 17.), t.fg),

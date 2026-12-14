@@ -189,6 +189,23 @@ impl Scene {
             );
         }
     }
+    /// Windows 10's task view has a single pane, timeline and stop.
+    /// Keep these at whole device-independent points for the 1x bar.
+    pub fn task_view(&mut self, cell: Rect, color: Color) {
+        let a = cell.center(16., 16.);
+        self.border(a.at(0., 4., 11., 7.), color, 1.);
+        // Only the inner edges of the neighboring panes are in view.
+        for x in [0., 10.] {
+            self.fill(a.at(x, 0., 1., 3.), color);
+            self.fill(a.at(x, 12., 1., 3.), color);
+        }
+        for y in [2., 12.] {
+            self.fill(a.at(0., y, 11., 1.), color);
+        }
+        self.fill(a.at(14., 0., 1., 3.), color);
+        self.fill(a.at(13., 4., 3., 3.), color);
+        self.fill(a.at(14., 8., 1., 7.), color);
+    }
     pub fn glyph(&mut self, name: &str, a: Rect, c: Color) {
         let mut line = |pts: &[(f64, f64)]| self.path(a, pts, c, 1.35);
         match name {
@@ -294,7 +311,7 @@ impl Scene {
                 self.0.push(Paint::Circle(
                     a.at(a.w * 0.245, a.h * 0.04, a.w * 0.70, a.h * 0.70),
                     c,
-                    1.45,
+                    if a.w <= 16.5 { 1.1 } else { 1.45 },
                 ));
             }
             "view" => {

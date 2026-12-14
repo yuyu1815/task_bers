@@ -267,7 +267,7 @@ impl Bar {
         let hidden = self.fly == Fly::Start;
         if let Some(b) = self.search_box() {
             self.bar.edit(
-                b.at(40., if hidden { b.h + 4. } else { 10. }, b.w - 56., 23.),
+                b.at(36., if hidden { b.h + 4. } else { 11. }, b.w - 52., 23.),
                 fresh,
             );
         } else {

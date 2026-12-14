@@ -310,12 +310,11 @@ impl Panel {
                 let _: () = msg_send![&*field,setDrawsBackground:false];
                 let _: () = msg_send![&*field,setFocusRingType:1usize];
                 let _: () = msg_send![&*field,setUsesSingleLineMode:true];
-                let _: () = msg_send![&*field,setFont:&*paint::font(15.,false)];
+                let _: () = msg_send![&*field,setFont:&*paint::font(14.,false)];
                 let _: () = msg_send![&*field,setTextColor:&*paint::color(0x151515)];
                 let _: () = msg_send![&*field,setAccessibilityLabel:&*ns(if preferences{"設定の検索"}else{"ここに入力して検索"})];
                 if preferences {
                     let _: () = msg_send![&*field,setPlaceholderString:&*ns("設定の検索")];
-                    let _: () = msg_send![&*field,setFont:&*paint::font(14.,false)];
                 }
                 let appearance: Id =
                     msg_send![class!(NSAppearance),appearanceNamed:&*ns("NSAppearanceNameAqua")];
