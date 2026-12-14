@@ -281,11 +281,7 @@ impl Bar {
         if !windows.is_empty() {
             rows.push(
                 self.row(
-                    if windows.len() == 1 {
-                        "ウィンドウを閉じる"
-                    } else {
-                        "すべてのウィンドウを閉じる"
-                    },
+                    close_label(windows.len(), wins.len()),
                     Command::CloseWindows(windows),
                     false,
                 )
@@ -672,8 +668,9 @@ impl Bar {
                 return;
             }
             Focus(app, ax) => {
-                mac::activate(&app);
-                ax.raise();
+                if !mac::activate(&app) || !ax.raise() {
+                    self.message("このウィンドウを前面に出せませんでした");
+                }
                 return;
             }
             Find => return self.switch(Fly::Search, Item::Search),
@@ -690,11 +687,14 @@ impl Bar {
                 return;
             }
             CloseWindows(list) => {
-                for ax in list {
-                    if !ax.close() {
-                        self.message("ウィンドウを閉じられませんでした");
-                        break;
-                    }
+                // An app can reject the request or open a save sheet. Never
+                // retry a different target or escalate to quitting the app.
+                let n = list.len();
+                let sent = list.iter().take_while(|ax| ax.close()).count();
+                if sent < n {
+                    self.message(&format!(
+                        "閉じる操作を中断しました（{n} 件中 {sent} 件に要求済み）"
+                    ));
                 }
                 return;
             }
@@ -736,4 +736,22 @@ impl Bar {
         }
         self.save();
     }
+}
+
+// Report the actual set of AX targets. It can be smaller than the set
+// visible in the window server, even when Accessibility is authorized.
+fn close_label(available: usize, seen: usize) -> String {
+    if available < seen {
+        format!("操作可能な {available} / {seen} 窓を閉じる")
+    } else if available == 1 {
+        "ウィンドウを閉じる".into()
+    } else {
+        format!("{available} 個のウィンドウを閉じる")
+    }
+}
+#[test]
+fn close_menu_reports_partial_window_access() {
+    assert_eq!(close_label(1, 1), "ウィンドウを閉じる");
+    assert_eq!(close_label(2, 2), "2 個のウィンドウを閉じる");
+    assert_eq!(close_label(1, 3), "操作可能な 1 / 3 窓を閉じる");
 }

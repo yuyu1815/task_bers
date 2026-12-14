@@ -785,12 +785,15 @@ impl Bar {
                 && !card.window.as_ref().is_some_and(|w| w.minimized)
                 && !cycle
             {
-                if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref())
-                    && ax.minimize(true)
-                {
-                    return;
+                if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref()) {
+                    if !ax.minimize(true) {
+                        self.message("この窓は最小化できません。アプリ全体は右クリックで隠せます");
+                    }
+                } else if self.ax || self.stacked(&app) {
+                    self.message("この窓を最小化できません。右クリックでアプリ全体を隠せます");
+                } else if !mac::hide(&app) {
+                    self.message("アプリを隠せませんでした");
                 }
-                mac::hide(&app);
             } else {
                 self.raise(card);
             }
@@ -798,12 +801,13 @@ impl Bar {
             mac::activate(&app);
         }
     }
-    fn raise(&self, card: &Card) {
-        mac::activate(&card.app);
-        if let Some(win) = &card.window
-            && let Some(ax) = &win.ax
+    fn raise(&mut self, card: &Card) {
+        if !mac::activate(&card.app) {
+            self.message("アプリを開けませんでした");
+        } else if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref())
+            && !ax.raise()
         {
-            ax.raise();
+            self.message("選んだウィンドウを前面に出せませんでした");
         }
     }
     fn activate_item(&mut self, item: Item, new: bool, ctrl: bool) {

@@ -507,6 +507,11 @@ impl Bar {
                 12.,
             );
         }
+        if over && !self.demo && !can_close && c.window.is_some() && body.h >= 95. {
+            let strip = body.at(0., body.h - 22., body.w, 22.);
+            s.fill(strip, t.bg);
+            s.center(strip, "アプリ単位で切り替え", t.hint, 11.);
+        }
     }
     fn calendar_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
         use calendar::Level;
@@ -688,7 +693,7 @@ impl Bar {
             ),
             (
                 "アクセシビリティ",
-                "窓の切り替え・最小化・閉じる",
+                "窓の操作・メニューバーとの連携",
                 self.ax,
                 "view",
                 Hit::Access,
