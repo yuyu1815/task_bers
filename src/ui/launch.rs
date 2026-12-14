@@ -364,9 +364,11 @@ impl Bar {
                         .map(Entry::app),
                 );
             }
+            let normalized = |s: &str| model::search_text(s).replace(' ', "");
+            let shortcut_query = normalized(&raw);
             for (kind, name, aliases, symbol, action) in shortcuts() {
                 if (section == Category::All || section == kind)
-                    && (model::search_text(name).contains(&raw)
+                    && (normalized(name).contains(&shortcut_query)
                         || model::search_text(aliases).contains(&raw))
                 {
                     results.push(Entry {
@@ -378,7 +380,7 @@ impl Bar {
                 }
             }
             if !raw.is_empty() {
-                results.sort_by_key(|e| e.name.to_lowercase() != raw);
+                results.sort_by_key(|e| normalized(&e.name) != shortcut_query);
             }
         }
         self.launcher.found = results;
@@ -1038,7 +1040,8 @@ impl Bar {
 fn best_text(t: &Theme, light: bool, selected: bool) -> u32 {
     if light && selected { 0x003657 } else { t.fg }
 }
-fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 13] {
+fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 19] {
+    use crate::preferences::Page;
     use Category::{Places, Settings};
     [
         (
@@ -1085,10 +1088,52 @@ fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 13
         ),
         (
             Settings,
+            "設定",
+            "tenbar settings ホーム 個人用設定",
+            "settings",
+            Hit::Preferences(Page::Home),
+        ),
+        (
+            Settings,
             "タスク バーの設定",
-            "taskbar tenbar タスクバー",
-            "start",
+            "taskbar task bar タスクバー 位置 自動非表示",
+            "taskbar",
             Hit::Settings,
+        ),
+        (
+            Settings,
+            "通知領域",
+            "システムトレー システムトレイ システム トレイ システム トレー tray 時計",
+            "tray",
+            Hit::Preferences(Page::Area),
+        ),
+        (
+            Settings,
+            "表示するアイコン",
+            "アイコン 隠れているインジケーター 並び替え",
+            "tray",
+            Hit::Preferences(Page::Icons),
+        ),
+        (
+            Settings,
+            "システム アイコン",
+            "時計 音量 通知領域 電源",
+            "actions",
+            Hit::Preferences(Page::System),
+        ),
+        (
+            Settings,
+            "Mac のメニューバーから追加",
+            "メニュー 上部 menu bar menubar",
+            "add",
+            Hit::Preferences(Page::Extras),
+        ),
+        (
+            Settings,
+            "Windows キー",
+            "windowsキー win 単押し ショートカット command コマンド キー割り当て",
+            "keyboard",
+            Hit::Preferences(Page::Keys),
         ),
         (
             Settings,

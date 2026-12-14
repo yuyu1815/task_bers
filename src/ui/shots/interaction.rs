@@ -103,6 +103,33 @@ pub(super) fn run(time: Date) {
             .any(|(t, _)| matches!(t,Hit::Launch(s) if s.ends_with("DemoOutside.app")))
     );
     b.dismiss();
+    use crate::preferences::{Input, Page};
+    for (query, target) in [
+        ("通知領域", Page::Area),
+        ("システムトレー", Page::Area),
+        ("メニューバー", Page::Extras),
+        ("Ｗｉｎｄｏｗｓキー", Page::Keys),
+        ("表示するアイコン", Page::Icons),
+    ] {
+        b.start();
+        b.type_search(query.into());
+        assert!(
+            b.hits.iter().any(|(t, _)| *t == Hit::Preferences(target)),
+            "{query}"
+        );
+        if target == Page::Icons {
+            b.keyboard(36);
+            assert!(b.indicator_settings_open());
+            b.preferences_input(Input::Close);
+        }
+        b.dismiss();
+    }
+    b.handle(Event::TaskbarSettings);
+    assert!(!b.preferences_open());
+    b.navigate(false, false);
+    b.handle(Event::TaskbarSettings);
+    assert!(b.preferences_open());
+    b.preferences_input(Input::Close);
     println!(
         "Verified compact panels, keyboard focus, kana search, external pins and missing tile recovery"
     );

@@ -106,11 +106,14 @@ define_class!(
         }
         #[unsafe(method(keyDown:))]
         fn key(&self,e:&NSEvent){
+            let mods=e.modifierFlags().bits() & 0x1e0000;
+            let code=if e.keyCode()==48 && mods & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
             if self.ivars().preferences {
-                let code=if e.keyCode()==48 && e.modifierFlags().bits() & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
                 dispatch(Event::Preferences(PrefInput::Key(code)))
+            } else if !self.ivars().popup && matches!(code,36|76) && mods == (1<<20 | 1<<19) {
+                // Local to a focused bar. Never register another global hotkey.
+                dispatch(Event::TaskbarSettings)
             } else {
-                let code=if e.keyCode()==48 && e.modifierFlags().bits() & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
                 dispatch(Event::Input(code))
             }
         }

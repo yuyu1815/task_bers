@@ -27,6 +27,7 @@ enum Event {
     Key(keys::Key),
     Mouse(bool, f64, f64, Pointer, usize),
     Input(u16),
+    TaskbarSettings,
     Preferences(preferences::Input),
     Submenu(f64, f64, Pointer),
     Text,

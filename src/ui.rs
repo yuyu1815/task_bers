@@ -1935,6 +1935,11 @@ impl Bar {
             Event::Key(k) => self.key(k),
             Event::Preferences(input) => self.preferences_input(input),
             Event::Input(c) => self.keyboard(c),
+            Event::TaskbarSettings => {
+                if self.fly == Fly::Navigate {
+                    self.show_preferences(crate::preferences::Page::Taskbar);
+                }
+            }
             Event::Outside => {
                 self.clear_indicator_drag();
                 self.dismiss();
