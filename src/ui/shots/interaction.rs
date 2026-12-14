@@ -58,6 +58,25 @@ pub(super) fn run(time: Date) {
             b.dismiss();
         }
     }
+    b.open(Fly::Sound, Item::Sound, false);
+    let old = b.sound;
+    b.keyboard(48);
+    assert_eq!(b.panel_focus, Some(Hit::Outputs));
+    b.keyboard(36);
+    assert_eq!(b.fly, Fly::Jump);
+    assert_eq!(
+        b.menu_commands
+            .iter()
+            .filter(|c| matches!(c, Command::Output(_)))
+            .count(),
+        2
+    );
+    b.pop.snapshot("target/shots/outputs.png");
+    b.keyboard(125);
+    b.keyboard(125);
+    b.keyboard(36);
+    assert_eq!(b.sound, old);
+    b.dismiss();
     b.screen = r(0., 0., 1440., 850.);
     let mut first = b.apps[0].clone();
     first.pid = 100;

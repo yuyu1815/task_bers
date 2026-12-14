@@ -854,37 +854,60 @@ impl Bar {
         }
     }
     fn sound_scene(&mut self, s: &mut Scene, t: &Theme, w: f64) {
-        let head = r(10., 6., w - 20., 38.);
-        if self.hit(Hit::Url(menu::SOUND_URL), head) {
-            s.fill(head, t.hover)
+        s.background(
+            r(0., 0., w, 100.),
+            if self.config.light {
+                0xf4f4f4
+            } else {
+                0x282828
+            },
+            0.77,
+        );
+        let head = r(5., 4., w - 10., 42.);
+        if self.hit(Hit::Outputs, head) {
+            s.fill(head, t.hover);
         }
-        s.text(head.at(10., 0., w - 56., 38.), "サウンド設定", t.fg, 14.);
-        s.glyph("right", head.at(w - 52., 12., 14., 14.), t.hint);
+        let label = self
+            .current_output
+            .as_ref()
+            .map_or("再生デバイスを選択", |(_, name)| name.as_str());
+        s.text(head.at(8., 0., w - 55., 42.), label, t.fg, 15.);
+        s.glyph("tray", head.at(w - 42., 14., 15., 15.), t.fg);
         if let Some((value, _)) = self.sound {
-            let b = r(8., 55., 46., 46.);
+            let b = r(11., 50., 48., 46.);
             if self.hit(Hit::Mute, b) {
                 s.fill(b, t.hover)
             }
             s.glyph(self.sound_glyph(), b.center(24., 24.), t.fg);
-            let track = r(62., 56., w - 124., 44.);
-            self.hit(Hit::Volume, track);
-            let px = track.w * value as f64;
-            s.fill(track.at(0., 21., track.w, 3.), t.line);
-            s.fill(track.at(0., 21., px, 3.), t.accent);
-            s.fill(track.at(px - 4., 10., 8., 25.), t.accent);
+            let track = r(65., 51., w - 128., 44.);
+            let hot = self.hit(Hit::Volume, track);
+            let px = (track.w * value as f64).round();
+            s.fill(
+                track.at(0., 21., track.w, 2.),
+                if self.config.light {
+                    0x909090
+                } else {
+                    0x878787
+                },
+            );
+            s.fill(track.at(0., 21., px, 2.), t.accent);
+            s.pill(
+                track.at(px - 4., 10., 8., 24.),
+                if hot { t.accent } else { t.fg },
+            );
             s.center(
-                r(w - 56., 55., 50., 46.),
+                r(w - 58., 50., 50., 46.),
                 format!("{:.0}", value * 100.),
                 t.fg,
-                18.,
+                23.,
             );
         } else {
             s.text(
-                r(20., 50., w - 40., 50.),
+                r(13., 50., w - 26., 46.),
                 "音量は出力機器で調節してください",
                 t.hint,
                 13.,
-            )
+            );
         }
     }
 }

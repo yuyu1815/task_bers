@@ -102,6 +102,9 @@ impl Scene {
     pub fn dot(&mut self, b: Rect, c: Color) {
         self.0.push(Paint::Circle(b, c, 0.));
     }
+    pub fn pill(&mut self, b: Rect, fg: Color) {
+        self.0.push(Paint::Pill(b, fg, 0.));
+    }
     pub fn toggle(&mut self, b: Rect, on: bool, enabled: bool, hover: bool) {
         let fg = if !enabled {
             0x969696
@@ -534,7 +537,7 @@ impl Scene {
                         let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
                     }
                     Paint::Pill(a, c, t) => {
-                        let path: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:rect(*a),xRadius:a.h/2.,yRadius:a.h/2.];
+                        let path: Id = msg_send![class!(NSBezierPath),bezierPathWithRoundedRect:rect(*a),xRadius:a.h.min(a.w)/2.,yRadius:a.h.min(a.w)/2.];
                         draw_path(&path, *c, *t);
                     }
                     Paint::Circle(a, c, t) => {

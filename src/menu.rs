@@ -32,6 +32,7 @@ pub enum Command {
     Win(WinKey),
     Search(Search),
     Language(String),
+    Output(crate::sound::Output),
     Notify(usize, bool),
     AddShortcut(String),
     RetrySave,
@@ -377,6 +378,39 @@ impl Bar {
         ];
         self.show_menu(rows, Item::Network, None)
     }
+    pub fn output_menu(&mut self) {
+        let selected = self.current_output.as_ref().map(|(id, _)| *id);
+        let list = if self.demo {
+            #[cfg(debug_assertions)]
+            {
+                vec![
+                    crate::sound::Output::fixture(1, "内蔵スピーカー"),
+                    crate::sound::Output::fixture(2, "ヘッドフォン"),
+                ]
+            }
+            #[cfg(not(debug_assertions))]
+            {
+                vec![]
+            }
+        } else {
+            crate::sound::choices()
+        };
+        self.prepare();
+        let mut rows = vec![Row::new("再生デバイスを選択", 0, false)];
+        for output in list {
+            let current = Some(output.id) == selected;
+            rows.push(self.row(output.name.clone(), Command::Output(output), current));
+        }
+        if rows.len() == 1 {
+            rows.push(Row::new("選択できる機器がありません", 0, false));
+        }
+        rows.push(Row::sep());
+        rows.push(
+            self.action_row("サウンドの設定を開く", Hit::Url(SOUND_URL))
+                .icon("settings"),
+        );
+        self.show_menu(rows, Item::Sound, None);
+    }
     pub fn input_menu(&mut self) {
         let close = self.fly == Fly::Jump && self.anchor == Some(Item::Language);
         self.prepare();
@@ -634,6 +668,18 @@ impl Bar {
                         self.extra_links.keep(&self.config.tray);
                     }
                 }
+            }
+            Output(output) => {
+                if self.demo {
+                    return;
+                }
+                if !output.select() {
+                    self.message("出力先を変更できません。もう一度機器を確認してください");
+                    return;
+                }
+                self.sound = crate::sound::read();
+                self.draw_bar();
+                return;
             }
             Language(id) => {
                 if !crate::status::Input::select(&id) {

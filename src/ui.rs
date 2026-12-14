@@ -66,6 +66,7 @@ pub enum Hit {
     Toggle(OptionKey),
     Url(&'static str),
     Volume,
+    Outputs,
     Mute,
     Access,
     Help,
@@ -155,6 +156,7 @@ pub struct Bar {
     pub capture: bool,
     pub login: isize,
     pub sound: Option<(f32, bool)>,
+    pub current_output: Option<(u32, String)>,
     pub network: Network,
     pub battery: Option<Battery>,
     battery_read: Instant,
@@ -253,6 +255,7 @@ impl Bar {
             ax: !demo && windows::trusted(),
             capture: !demo && windows::screen_access(),
             login: if demo { 0 } else { mac::login_status() },
+            current_output: None,
             sound: if demo {
                 Some((0.64, false))
             } else {
@@ -426,6 +429,7 @@ impl Bar {
                     self.apps.iter().any(|app| app.path == *p) || self.config.tiles.contains(p)
                 });
             }
+            self.current_output = None;
             self.fly = Fly::None;
             self.anchor = None;
             self.hot = None;
@@ -521,10 +525,13 @@ impl Bar {
                 (396., self.screen.h)
             }
             Fly::Sound => {
-                if !self.demo {
-                    self.sound = sound::read()
+                if self.demo {
+                    self.current_output = Some((1, "内蔵スピーカー".into()));
+                } else {
+                    self.sound = sound::read();
+                    self.refresh_output();
                 }
-                (344., 118.)
+                (360., 100.)
             }
             Fly::Tray => self.measure_indicators(),
             Fly::View => {
@@ -1146,7 +1153,7 @@ impl Bar {
             if self.fly == Fly::Calendar {
                 self.draw_popup()
             }
-            if self.fly == Fly::Sound && sound_changed {
+            if self.fly == Fly::Sound && (self.refresh_output() || sound_changed) {
                 self.draw_popup()
             }
         }
@@ -1567,6 +1574,7 @@ impl Bar {
             }
             Hit::Volume => {}
             Hit::Mute => self.set_volume(None),
+            Hit::Outputs => self.output_menu(),
             Hit::Menu(index) => self.menu_click(index),
             Hit::Input => {
                 self.dismiss();
@@ -1643,6 +1651,18 @@ impl Bar {
             let _: () = objc2::msg_send![&*mac::app(),terminate:std::ptr::null::<objc2::runtime::AnyObject>()];
         }
     }
+    fn refresh_output(&mut self) -> bool {
+        let id = sound::device();
+        if self.current_output.as_ref().map(|(id, _)| *id) == id {
+            return false;
+        }
+        if matches!(self.popup_down, Some(Hit::Volume | Hit::Mute)) {
+            self.popup_down = None;
+        }
+        self.current_output =
+            id.map(|id| (id, sound::name(id).unwrap_or_else(|| "音声出力".into())));
+        true
+    }
     fn set_volume(&mut self, value: Option<f32>) {
         if self.demo {
             if let Some((v, mute)) = &mut self.sound {
@@ -1653,7 +1673,15 @@ impl Bar {
                 }
             }
         } else {
-            sound::set(value);
+            // If the output changed while the pointer was down, leave the
+            // new route untouched. The next drag must start on its own track.
+            if !self.refresh_output()
+                && let Some((dev, _)) = &self.current_output
+                && !sound::set_at(*dev, value)
+            {
+                self.message("この出力機器では操作できません。機器側で調整してください");
+                return;
+            }
             self.sound = sound::read();
         }
         self.draw_popup()
@@ -1918,9 +1946,11 @@ impl Bar {
             },
             Pointer::Wheel(d) => {
                 if item == Some(Item::Sound)
-                    && let Some((value, _)) = sound::read()
+                    && !self.demo
+                    && let Some(dev) = sound::device()
+                    && let Some((value, _)) = sound::read_at(dev)
                 {
-                    sound::set(Some(value + d.signum() as f32 * 0.02));
+                    sound::set_at(dev, Some(value + d.signum() as f32 * 0.02));
                 }
             }
         }
