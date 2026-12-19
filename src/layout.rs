@@ -1,5 +1,7 @@
 use crate::model::{Config, Edge};
 
+pub mod preview;
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f64,
@@ -13,6 +15,11 @@ pub fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
 impl Rect {
     pub fn contains(self, x: f64, y: f64) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+    /// Global AppKit coordinates can land exactly on the upper and right
+    /// display boundaries. Use only for the bar, never between adjacent cells.
+    pub fn touches_bar(self, x: f64, y: f64) -> bool {
+        x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
     pub fn inset(self, d: f64) -> Self {
         r(self.x + d, self.y + d, self.w - 2. * d, self.h - 2. * d)
@@ -435,6 +442,42 @@ pub fn covers_display(win: Rect, screen: Rect) -> bool {
         && win.x + win.w >= screen.x + screen.w - 1.
         && win.y + win.h >= screen.y + screen.h - 1.
 }
+
+/// WindowServer reports top-left coordinates, in points. A zoomed window
+/// may leave a small system tiling margin. A half-screen tile, or a window
+/// separated from the bar by the Dock, must not make the bar disappear.
+pub fn obscured_by_bar(window: Rect, visible: Rect, bar: Rect) -> bool {
+    let margin = 12.;
+    visible.w > 0.
+        && visible.h > 0.
+        && (window.x - visible.x).abs() <= margin
+        && (window.y - visible.y).abs() <= margin
+        && (window.x + window.w - visible.x - visible.w).abs() <= margin
+        && (window.y + window.h - visible.y - visible.h).abs() <= margin
+        && window.x.max(bar.x) + 1. < (window.x + window.w).min(bar.x + bar.w)
+        && window.y.max(bar.y) + 1. < (window.y + window.h).min(bar.y + bar.h)
+}
+
+#[test]
+fn hide_only_for_a_maximized_window_overlapping_the_configured_edge() {
+    let visible = r(-1440., 28., 1440., 872.);
+    for bar in [
+        r(-1440., 860., 1440., 40.),
+        r(-1440., 28., 1440., 40.),
+        r(-1440., 28., 64., 872.),
+        r(-64., 28., 64., 872.),
+    ] {
+        assert!(obscured_by_bar(visible, visible, bar));
+        assert!(obscured_by_bar(visible.inset(8.), visible, bar));
+        assert!(!obscured_by_bar(r(-720., 28., 720., 872.), visible, bar));
+        assert!(!obscured_by_bar(visible.inset(60.), visible, bar));
+        assert!(!obscured_by_bar(r(0., 28., 1440., 872.), visible, bar));
+    }
+    let dock = r(-1440., 28., 1440., 800.);
+    assert!(!obscured_by_bar(dock, dock, r(-1440., 860., 1440., 40.)));
+    let old: Config = serde_json::from_str(r#"{"fit_windows":false}"#).unwrap();
+    assert!(old.hide_maximized && !old.fit_windows);
+}
 #[test]
 fn fullscreen_only_for_the_covered_display() {
     let main = r(0., 0., 2560., 1440.);
@@ -549,6 +592,11 @@ fn screen_corners_are_targets_but_dragging_beyond_cancels() {
             ..Default::default()
         };
         let bar = frame(&c, r(-1920., 0., 1920., 1080.), false);
+        let strip = frame(&c, r(-1920., 0., 1920., 1080.), true);
+        assert!(strip.touches_bar(strip.x, strip.y));
+        assert!(strip.touches_bar(strip.x + strip.w, strip.y + strip.h));
+        assert!(!strip.touches_bar(strip.x - 1., strip.y));
+        assert!(!strip.touches_bar(strip.x, strip.y + strip.h + 1.));
         let cells = items(&c, bar, 10);
         let x = if edge == Edge::Right { bar.w } else { 0. };
         let y = if edge == Edge::Bottom { bar.h } else { 0. };

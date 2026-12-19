@@ -1,5 +1,8 @@
-//! Only query output names and available devices on user request. Audio
-//! samples, input devices and persistent device preferences are not needed.
+//! The output picker and master volume never start audio I/O. Optional,
+//! temporary per-app attenuation is isolated in mixer and tap.
+mod mixer;
+mod tap;
+pub use mixer::{Level, Mixer, Source, State};
 use std::ffi::c_void;
 #[repr(C)]
 struct Address {
@@ -9,6 +12,7 @@ struct Address {
 }
 #[link(name = "CoreAudio", kind = "framework")]
 unsafe extern "C" {
+    fn AudioObjectIsPropertySettable(id: u32, at: &Address, settable: *mut u8) -> i32;
     fn AudioObjectGetPropertyDataSize(
         id: u32,
         at: &Address,
@@ -32,6 +36,10 @@ unsafe extern "C" {
         len: u32,
         data: *const c_void,
     ) -> i32;
+}
+fn writable(device: u32, key: &Address) -> bool {
+    let mut ok = 0;
+    unsafe { AudioObjectIsPropertySettable(device, key, &mut ok) == 0 && ok != 0 }
 }
 fn addr(sel: &[u8; 4], scope: &[u8; 4]) -> Address {
     Address {
@@ -62,11 +70,18 @@ pub fn read() -> Option<(f32, bool)> {
     read_at(device()?)
 }
 pub fn read_at(dev: u32) -> Option<(f32, bool)> {
-    let volume = f32::from_bits(
-        get(dev, &addr(b"vmvc", b"outp")).or_else(|| get(dev, &addr(b"volm", b"outp")))?,
-    );
+    let volume = [b"vmvc", b"volm"].into_iter().find_map(|sel| {
+        let key = addr(sel, b"outp");
+        get(dev, &key)
+            .map(f32::from_bits)
+            .filter(|v| v.is_finite() && writable(dev, &key))
+    })?;
     let mute = get(dev, &addr(b"mute", b"outp")).unwrap_or(0) != 0;
-    volume.is_finite().then_some((volume.clamp(0., 1.), mute))
+    Some((volume.clamp(0., 1.), mute))
+}
+pub fn can_mute(dev: u32) -> bool {
+    let key = addr(b"mute", b"outp");
+    get(dev, &key).is_some() && writable(dev, &key)
 }
 pub fn set_at(dev: u32, value: Option<f32>) -> bool {
     if device() != Some(dev) || value.is_some_and(|v| !v.is_finite()) {
@@ -76,14 +91,16 @@ pub fn set_at(dev: u32, value: Option<f32>) -> bool {
         return false;
     };
     let write = |sel, data: u32| unsafe {
-        AudioObjectSetPropertyData(
-            dev,
-            &addr(sel, b"outp"),
-            0,
-            std::ptr::null(),
-            4,
-            (&data as *const u32).cast(),
-        ) == 0
+        let key = addr(sel, b"outp");
+        writable(dev, &key)
+            && AudioObjectSetPropertyData(
+                dev,
+                &key,
+                0,
+                std::ptr::null(),
+                4,
+                (&data as *const u32).cast(),
+            ) == 0
     };
     if let Some(v) = value {
         let data = v.clamp(0., 1.).to_bits();
@@ -135,10 +152,15 @@ impl Output {
         {
             return None;
         }
+        let uid = text(id, b"uid ")?;
+        // Private playback paths must never appear in the output picker.
+        if uid.starts_with(tap::UID_PREFIX) {
+            return None;
+        }
         Some(Self {
             id,
             name: name(id)?,
-            uid: text(id, b"uid ")?,
+            uid,
         })
     }
     fn matches(&self, other: &Self) -> bool {
@@ -173,29 +195,36 @@ impl Output {
         }
     }
 }
-pub fn choices() -> Vec<Output> {
-    let key = addr(b"dev#", b"glob");
+fn ids(id: u32, key: &Address) -> Option<Vec<u32>> {
     let mut n = 0u32;
-    let err = unsafe { AudioObjectGetPropertyDataSize(1, &key, 0, std::ptr::null(), &mut n) };
-    if err != 0 || n == 0 || n > 4096 || !n.is_multiple_of(4) {
-        return vec![];
+    let err = unsafe { AudioObjectGetPropertyDataSize(id, key, 0, std::ptr::null(), &mut n) };
+    if err != 0 || n > 16384 || !n.is_multiple_of(4) {
+        return None;
+    }
+    if n == 0 {
+        return Some(vec![]);
     }
     let mut ids = vec![0u32; (n / 4) as usize];
     let err = unsafe {
         AudioObjectGetPropertyData(
-            1,
-            &key,
+            id,
+            key,
             0,
             std::ptr::null(),
             &mut n,
             ids.as_mut_ptr().cast(),
         )
     };
-    if err != 0 || !n.is_multiple_of(4) {
-        return vec![];
+    if err != 0 || !n.is_multiple_of(4) || n as usize > ids.len() * 4 {
+        return None;
     }
-    ids.into_iter()
-        .take((n / 4) as usize)
+    ids.truncate((n / 4) as usize);
+    Some(ids)
+}
+pub fn choices() -> Vec<Output> {
+    ids(1, &addr(b"dev#", b"glob"))
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(Output::available)
         .collect()
 }

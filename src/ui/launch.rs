@@ -73,6 +73,9 @@ pub struct Launcher {
     pub from_start: bool,
     pub drag_target: Option<usize>,
     pub tile_offset: usize,
+    pub edit_tiles: bool,
+    pub moving_tile: Option<usize>,
+    pub renaming: Option<usize>,
     sizing: Option<(bool, bool)>,
     pub recent: Vec<String>,
     found: Vec<Entry>,
@@ -150,7 +153,7 @@ impl Bar {
             (self.screen.w, self.screen.h - self.bar.frame.h)
         }
     }
-    fn start_size(&self) -> (f64, f64) {
+    pub(super) fn start_size(&self) -> (f64, f64) {
         let (w, h) = self.available_space();
         launcher::start_dimensions(&self.config, w, h)
     }
@@ -259,7 +262,7 @@ impl Bar {
             .find_map(|(item, b)| (*item == Item::Search && b.w >= 130.).then_some(*b))
     }
     pub(super) fn show_editor(&self, fresh: bool) {
-        if self.demo {
+        if self.demo || self.launcher.renaming.is_some() {
             return;
         }
         // When the search box is collapsed, the field moves to the bottom
@@ -287,7 +290,9 @@ impl Bar {
         if self.demo {
             return;
         }
-        if self.search_box().is_some() {
+        if self.launcher.renaming.is_some() {
+            self.pop.finish_editing();
+        } else if self.search_box().is_some() {
             self.bar.finish_editing()
         } else {
             self.pop.finish_editing()
@@ -367,6 +372,9 @@ impl Bar {
             let normalized = |s: &str| model::search_text(s).replace(' ', "");
             let shortcut_query = normalized(&raw);
             for (kind, name, aliases, symbol, action) in shortcuts() {
+                if action == Hit::Panel(Fly::Battery) && self.battery.is_none() {
+                    continue;
+                }
                 if (section == Category::All || section == kind)
                     && (normalized(name).contains(&shortcut_query)
                         || model::search_text(aliases).contains(&raw))
@@ -509,7 +517,10 @@ impl Bar {
         } else if self.launcher.index.get(self.selected) == Some(&Row::Fold) {
             self.fold_added();
         } else if let Some(Row::App(i)) = self.launcher.index.get(self.selected) {
-            self.action(Hit::Launch(self.catalog[*i].path.clone()), false);
+            self.action(
+                Hit::Index(self.selected, self.catalog[*i].path.clone()),
+                false,
+            );
         }
     }
     pub(super) fn choose_category(&mut self, c: Category) {
@@ -537,6 +548,8 @@ impl Bar {
     }
     pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
         if self.fly != Fly::Start
+            || self.launcher.renaming.is_some()
+            || self.popup_down.is_some()
             || self.launcher.focus != Focus::Idle
             || self.launcher.sizing.is_some()
         {
@@ -638,7 +651,21 @@ impl Bar {
                             s.border(b, t.fg, 1.)
                         }
                         s.image(b.at(7., 3., 30., 30.), self.icon(&app.path));
-                        s.text(b.at(42., 0., b.w - 48., ROW), app.name, t.fg, 13.);
+                        let edit = self.launcher.edit_tiles;
+                        s.text(
+                            b.at(42., 0., b.w - if edit { 75. } else { 48. }, ROW),
+                            app.name,
+                            t.fg,
+                            13.,
+                        );
+                        if edit {
+                            let pinned = self.config.tiles.contains(&app.path);
+                            s.glyph(
+                                if pinned { "check" } else { "add" },
+                                b.at(b.w - 24., 11., 14., 14.),
+                                if pinned { t.accent } else { t.hint },
+                            );
+                        }
                     }
                 }
             }
@@ -665,22 +692,21 @@ impl Bar {
                 if heading {
                     for section in 0..groups {
                         let index = launcher::tile_index(section * 3, line, groups).unwrap();
-                        if index >= self.config.tiles.len() {
+                        if index >= self.config.tiles.len() && !(row == 0 && section + 1 == groups)
+                        {
                             continue;
                         }
-                        let title = match index / 6 {
-                            0 => "仕事効率化",
-                            1 => "探る",
-                            _ => "その他",
-                        };
-                        s.text(
-                            r(GRID * (1 + section) as f64, y, 242., 36.),
-                            title,
-                            t.fg,
-                            13.,
+                        let b = r(GRID * (1 + section) as f64, y, 308., 36.);
+                        self.tile_header(
+                            s,
+                            t,
+                            index / 6,
+                            b,
+                            row == 0 && section + 1 == groups,
+                            clipped,
                         );
                     }
-                    if clipped && row == 0 {
+                    if clipped && row == 0 && self.launcher.renaming.is_none() {
                         for (d, x, g) in [(-1, w - 78., "tray"), (1, w - 46., "down")] {
                             let b = r(x, y, 30., 34.);
                             if self.hit(Hit::Tiles(d), b) {
@@ -690,6 +716,12 @@ impl Bar {
                         }
                     }
                     y += if row == 0 { 40. } else { 36. };
+                }
+                if (0..groups).all(|section| {
+                    launcher::tile_index(section * 3, line, groups).unwrap()
+                        >= self.config.tiles.len()
+                }) {
+                    break;
                 }
                 for col in 0..3 * groups {
                     let i = launcher::tile_index(col, line, groups).unwrap();
@@ -726,9 +758,13 @@ impl Bar {
                     let icon = b.at(30., 29., 40., 40.);
                     s.image(icon, self.icon(&path));
                     s.text(b.at(7., 76., 88., 23.), title, t.fg, 12.);
+                    if self.launcher.edit_tiles {
+                        self.edit_tile_scene(s, t, b, i);
+                    }
                 }
                 y += 104.;
             }
+            self.tile_hint(s, t, y, h);
         }
         let rail_width = if self.launcher.rail { 256. } else { RAIL };
         if self.launcher.rail {
@@ -1040,7 +1076,7 @@ impl Bar {
 fn best_text(t: &Theme, light: bool, selected: bool) -> u32 {
     if light && selected { 0x003657 } else { t.fg }
 }
-fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 19] {
+fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 24] {
     use crate::preferences::Page;
     use Category::{Places, Settings};
     [
@@ -1137,6 +1173,20 @@ fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 19
         ),
         (
             Settings,
+            "タイルを編集",
+            "スタート ピン留め タイル名 仕事効率化 探る",
+            "tiles",
+            Hit::EditTiles,
+        ),
+        (
+            Settings,
+            "コントロール センター",
+            "コントロールセンター 明るさ control center",
+            "settings",
+            Hit::Panel(Fly::Control),
+        ),
+        (
+            Settings,
             "システム設定",
             "settings 環境設定",
             "settings",
@@ -1145,16 +1195,37 @@ fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 19
         (
             Settings,
             "ネットワーク",
-            "wifi wi-fi インターネット",
+            "wifi wi-fi wi‑fi インターネット 有線 LAN イーサネット",
             "network",
-            Hit::Url(menu::WIFI_URL),
+            Hit::Panel(Fly::Network),
         ),
         (
             Settings,
-            "サウンド",
-            "音量 audio volume",
+            "音量ミキサー",
+            "音量 サウンド audio volume mixer",
             "sound",
-            Hit::Url(menu::SOUND_URL),
+            Hit::Panel(Fly::Sound),
+        ),
+        (
+            Settings,
+            "バッテリー",
+            "電池 残量 残り時間 低電力モード battery",
+            "battery",
+            Hit::Panel(Fly::Battery),
+        ),
+        (
+            Settings,
+            "プレビュー",
+            "サムネイル 画面収録 ウィンドウの切り替え preview",
+            "view",
+            Hit::Preferences(Page::Preview),
+        ),
+        (
+            Settings,
+            "電源",
+            "再起動 システム終了 スリープ restart",
+            "power",
+            Hit::Power,
         ),
         (
             Settings,

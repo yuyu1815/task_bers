@@ -1,6 +1,8 @@
 //! All images in the offline guide use native TenBar views and a fixed
 //! catalog of system apps. Never use live windows or user documents here.
+mod guide;
 mod interaction;
+mod issue_one;
 mod tray;
 use super::*;
 use crate::paint::{Scene, WHITE};
@@ -130,8 +132,11 @@ pub fn snapshots() {
     bar.check_group_commands();
     bar.app_menu(bar.apps[0].clone(), None);
     bar.pop.snapshot("target/shots/jump.png");
+    control_examples(&mut bar);
+    bar.network = Network::Wifi;
     bar.network_menu();
     bar.pop.snapshot("target/shots/network.png");
+    bar.network = Network::Connected;
     bar.start_menu();
     bar.pop.snapshot("target/shots/winx.png");
     bar.settings_menu();
@@ -156,8 +161,74 @@ pub fn snapshots() {
     resize_checks(bar.time);
     start_resize_checks(&mut bar);
     interaction::run(bar.time);
+    issue_one::run(bar.time);
     tray::run(bar.time);
     crate::preferences::checks::run(bar.time);
+    guide::render(&mut bar);
+}
+
+fn control_examples(b: &mut Bar) {
+    use tenbar::tray::{self, Source};
+    b.dismiss();
+    b.battery = Some(Battery {
+        percent: 59,
+        charging: false,
+        plugged: false,
+        low_power: true,
+        minutes: Some(191),
+    });
+    tray::power(&mut b.config.tray, true);
+    b.network = Network::Wired;
+    b.layout();
+    let click = |b: &mut Bar, source| {
+        let i = b
+            .config
+            .tray
+            .iter()
+            .position(|e| e.source == source)
+            .unwrap();
+        let item = source.item(i);
+        let rect = b.cell(item);
+        let (x, y) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+        b.bar_mouse(x, y, Pointer::Down, 0);
+        b.bar_mouse(x, y, Pointer::Up, 0);
+    };
+    click(b, Source::Power);
+    assert_eq!(b.fly, Fly::Battery);
+    b.pop.snapshot("target/shots/battery.png");
+    click(b, Source::Power);
+    assert_eq!(b.fly, Fly::None);
+    click(b, Source::Control);
+    assert_eq!(b.fly, Fly::Control);
+    b.pop.snapshot("target/shots/control.png");
+    let start = b.cell(Item::Tray).x;
+    let mut strip = Panel::new(true);
+    let mut s = Scene::default();
+    let w = b.bar.frame.w - start;
+    s.detail(0., 0., r(start, 0., w, 40.), b.bar.illustration());
+    strip.set(r(0., 0., w, 40.));
+    strip.update(s);
+    strip.snapshot("target/shots/wired.png");
+    for hit in [Hit::Brightness, Hit::Volume] {
+        let rect = b.hits.iter().find(|(t, _)| *t == hit).unwrap().1;
+        for kind in [Pointer::Down, Pointer::Drag, Pointer::Up] {
+            b.pop_mouse(rect.x + rect.w * 0.25, rect.y + rect.h / 2., kind, 0);
+        }
+        b.panel_focus = Some(hit);
+        b.keyboard(124);
+    }
+    assert_eq!(b.brightness.unwrap().value, 0.27);
+    assert_eq!(b.sound.unwrap().0, 0.27);
+    b.action(Hit::Panel(Fly::Battery), false);
+    assert_eq!(b.fly, Fly::Battery);
+    b.dismiss();
+    b.battery = None;
+    tray::power(&mut b.config.tray, false);
+    b.sound = Some((0.64, false));
+    b.layout();
+    println!(
+        "Verified tray to battery and control center, display and sound sliders, and gear toggle"
+    );
 }
 
 /// Use the real tray and permission row. The remaining instructions refer to
@@ -422,7 +493,23 @@ fn window_examples(bar: &mut Bar, examples: [Id; 2]) {
     layer.snapshot("target/shots/peek.png");
     bar.hot = Some(Hit::Close(1));
     bar.draw_popup();
-    assert_eq!(bar.hit_at(443., 17.), Some(Hit::Close(1)));
+    let close = bar
+        .hits
+        .iter()
+        .find(|(hit, _)| *hit == Hit::Close(1))
+        .unwrap()
+        .1;
+    assert_eq!(
+        bar.hit_at(close.x + close.w / 2., close.y + close.h / 2.),
+        Some(Hit::Close(1))
+    );
+    let cards: Vec<_> = bar
+        .hits
+        .iter()
+        .filter_map(|(hit, rect)| matches!(hit, Hit::Card(_)).then_some(rect))
+        .collect();
+    assert_eq!(cards.len(), 2);
+    assert!(cards[0].w > cards[1].w);
     bar.pop.snapshot("target/shots/hover.png");
     bar.dismiss();
     assert!(bar.images.is_empty() && bar.receiver.is_none() && bar.peek_layer.is_none());

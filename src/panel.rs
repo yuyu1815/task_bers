@@ -10,7 +10,7 @@ use objc2::{
     runtime::{AnyObject, Sel},
     sel,
 };
-use objc2_app_kit::{NSEvent, NSPanel, NSView};
+use objc2_app_kit::{NSEvent, NSPanel, NSView, NSWindowCollectionBehavior as Behavior};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use std::cell::{Cell, RefCell};
 use tenbar::layout::{Rect, r};
@@ -278,8 +278,14 @@ impl Panel {
             let _: () = msg_send![&*win,setHidesOnDeactivate:false];
             let _: () = msg_send![&*win,setBecomesKeyOnlyIfNeeded:!preferences];
             let _: () = msg_send![&*win,setLevel:if preferences{0isize}else if child{27isize}else if popup{26isize}else{25isize}];
-            let _: () =
-                msg_send![&*win,setCollectionBehavior:if preferences{2usize}else{1usize|16|64|256}];
+            // Keep the taskbar, preview, root menu and its children in
+            // the same full-screen Space / Stage Manager set as the app.
+            let overlay = Behavior::CanJoinAllApplications | Behavior::FullScreenAuxiliary;
+            win.setCollectionBehavior(if preferences {
+                Behavior::MoveToActiveSpace | overlay
+            } else {
+                Behavior::CanJoinAllSpaces | Behavior::Stationary | Behavior::IgnoresCycle | overlay
+            });
             let _: () = msg_send![&*win,setHasShadow:popup];
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
@@ -439,6 +445,9 @@ impl Panel {
                 }
                 let _: () =
                     msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
+                if !self.key() {
+                    let _: () = msg_send![&*self.win, orderFrontRegardless];
+                }
                 let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.view];
             } else {
                 let _: () = msg_send![&*self.win, orderFrontRegardless];
@@ -451,6 +460,8 @@ impl Panel {
         unsafe {
             let _: () = msg_send![&*self.field,setFrame:rect(frame)];
             if fresh {
+                let _: () =
+                    msg_send![&*self.field,setAccessibilityLabel:&*ns("ここに入力して検索")];
                 let _: () = msg_send![&*self.field,setStringValue:&*ns("")];
                 let _: () = msg_send![&*self.field,setHidden:false];
             }
@@ -460,6 +471,17 @@ impl Panel {
                     msg_send![&*self.win,makeKeyAndOrderFront:std::ptr::null::<AnyObject>()];
                 let _: bool = msg_send![&*self.win,makeFirstResponder:&*self.field];
             }
+        }
+    }
+    pub fn edit_title(&self, frame: Rect, title: &str) {
+        self.edit(frame, true);
+        self.select_title(title);
+    }
+    fn select_title(&self, title: &str) {
+        unsafe {
+            let _: () = msg_send![&*self.field,setAccessibilityLabel:&*ns("タイル グループの名前")];
+            let _: () = msg_send![&*self.field,setStringValue:&*ns(title)];
+            let _: () = msg_send![&*self.field,selectText:std::ptr::null::<AnyObject>()];
         }
     }
     pub fn finish_editing(&self) {
@@ -579,6 +601,26 @@ impl Panel {
     #[cfg(debug_assertions)]
     pub fn number(&self) -> u32 {
         self.win.windowNumber() as u32
+    }
+    /// Drive an AppKit field editor directly. The window is never ordered
+    /// on screen and no synthetic keystrokes leave this process.
+    #[cfg(debug_assertions)]
+    pub fn check_tile_editor(&self) {
+        use objc2_foundation::NSRange;
+        self.field_frame(Some(r(5., 6., 223., 24.)));
+        self.filter_focus(true);
+        self.select_title("仕事効率化");
+        unsafe {
+            let editor: Option<Id> = msg_send![&*self.field, currentEditor];
+            let editor = editor.expect("off-screen text editor");
+            let selected: NSRange = msg_send![&*editor, selectedRange];
+            assert_eq!(selected.length, 5);
+            let _: () = msg_send![&*editor,insertText:&*ns("創作ツール"),replacementRange:selected];
+            assert_eq!(self.text(), "創作ツール");
+            let handled: bool = msg_send![&*self.view,control:&*self.field,textView:&*editor,doCommandBySelector:sel!(insertNewline:)];
+            assert!(handled);
+        }
+        self.finish_editing();
     }
     /// Exercise the actual delegate through the Objective-C runtime with
     /// an in-memory editor. No event is posted to the user's applications.

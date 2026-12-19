@@ -133,6 +133,7 @@ fn guide(time: Date) {
     let app = Source::App(b.config.pins[1].clone());
     let width = b.cell(Item::App(1)).w;
     let mail = b.cell(Item::App(1)).x;
+    let chevron = b.cell(Item::Tray);
     let before = b.bar.illustration();
     drag(&mut b, Item::App(1), Item::Tray);
     b.screen = r(0., 0., 1200., 800.);
@@ -177,7 +178,7 @@ fn guide(time: Date) {
         s.fill(r(x, 24., 1., 209.), 0xcbdce9);
     }
     s.detail(45., 119., r(mail, 0., width, 40.), before.clone());
-    s.detail(225., 119., r(983., 0., 48., 40.), before);
+    s.detail(225., 119., r(chevron.x, 0., chevron.w * 2., 40.), before);
     s.border(r(45., 119., width, 40.), gold, 2.);
     s.border(r(225., 119., 24., 40.), gold, 2.);
     s.center(r(98., 100., 118., 72.), "⟶", blue, 43.);

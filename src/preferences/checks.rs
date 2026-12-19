@@ -57,7 +57,9 @@ pub(crate) fn run(time: tenbar::calendar::Date) {
             .iter()
             .any(|(i, _)| *i == tenbar::layout::Item::Settings)
     );
-    println!("Verified Settings pages, notification rows, scrolling and dropdown dismissal");
+    println!(
+        "Verified Settings pages, maximized window switch, tile editor, notification rows, scrolling and dropdown dismissal"
+    );
 }
 
 fn click(p: &mut Preferences, bar: &mut Bar, t: Target) {
@@ -81,6 +83,24 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
     assert_ne!(before.locked, bar.config.locked);
     click(p, bar, Item(0));
     assert_eq!(before, bar.config);
+    p.scroll_by(bar, p.max_scroll);
+    let maximized = p
+        .rows
+        .iter()
+        .position(|row| row.title == "窓と重なるときだけバーを隠す")
+        .unwrap();
+    click(p, bar, Item(maximized));
+    assert!(p.shown && before.hide_maximized != bar.config.hide_maximized);
+    click(p, bar, Item(maximized));
+    assert_eq!(before, bar.config);
+
+    p.visit(bar, super::Page::Start, false);
+    click(p, bar, Item(0));
+    assert!(p.shown && bar.fly == crate::ui::Fly::Start && bar.launcher.edit_tiles);
+    bar.dismiss();
+    assert!(p.shown && bar.fly == crate::ui::Fly::None);
+    assert_eq!(before, bar.config);
+    p.visit(bar, super::Page::Taskbar, false);
     for q in [
         "時計",
         "音量",

@@ -44,8 +44,14 @@ impl Bar {
         let Hit::Card(i) = self.hot.as_ref()? else {
             return None;
         };
-        let win = self.cards.get(*i)?.window.as_ref()?;
-        (win.id != 0 && !win.minimized && win.frame.w > 0. && win.frame.h > 0.).then_some(*i)
+        let card = self.cards.get(*i)?;
+        let win = card.window.as_ref()?;
+        (!card.app.hidden
+            && self.images.contains_key(&win.id)
+            && !win.minimized
+            && win.frame.w > 0.
+            && win.frame.h > 0.)
+            .then_some(*i)
     }
 
     pub(super) fn update_peek(&mut self, now: Instant, inside: bool) {
@@ -95,7 +101,7 @@ impl Bar {
         }
         if now >= layer.next && layer.receiver.is_none() {
             let (tx, rx) = mpsc::channel();
-            windows::peek(win, tx);
+            windows::peek(self.cards[i].app.pid, win, tx);
             layer.receiver = Some(rx);
             layer.next = now + REFRESH;
         }

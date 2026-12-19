@@ -1,6 +1,7 @@
-//! Tray information comes from local system APIs. No reachability probe,
-//! network names, keyboard text, or input history are needed.
+//! Tray information comes from local system APIs. Only the open Wi-Fi
+//! flyout requests names. The path monitor doesn't send reachability probes.
 mod battery;
+pub mod wifi;
 pub use battery::Battery;
 use block2::{DynBlock, RcBlock};
 use objc2::runtime::AnyObject;
@@ -35,14 +36,12 @@ impl Monitor {
                 return None;
             }
             let block = RcBlock::new(|path: Ptr| {
-                let kind = if nw_path_get_status(path) != 1 {
-                    1
-                } else if nw_path_uses_interface_type(path, 1) {
-                    2
-                } else {
-                    3
-                };
-                NETWORK.store(kind, Ordering::Relaxed);
+                let kind = Network::route(
+                    nw_path_get_status(path) == 1,        // nw_path_status_satisfied
+                    nw_path_uses_interface_type(path, 3), // nw_interface_type_wired
+                    nw_path_uses_interface_type(path, 1), // nw_interface_type_wifi
+                );
+                NETWORK.store(kind as u8, Ordering::Relaxed);
             });
             nw_path_monitor_set_queue(monitor, dispatch_get_global_queue(0, 0));
             nw_path_monitor_set_update_handler(monitor, &block);
@@ -60,24 +59,36 @@ impl Drop for Monitor {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
 pub enum Network {
-    Unknown,
-    Offline,
-    Wifi,
-    Connected,
+    Unknown = 0,
+    Offline = 1,
+    Wifi = 2,
+    Connected = 3,
+    Wired = 4,
 }
 impl Network {
+    fn route(satisfied: bool, wired: bool, wifi: bool) -> Self {
+        match (satisfied, wired, wifi) {
+            (false, _, _) => Self::Offline,
+            (_, true, _) => Self::Wired,
+            (_, _, true) => Self::Wifi,
+            _ => Self::Connected,
+        }
+    }
     pub fn read() -> Self {
         match NETWORK.load(Ordering::Relaxed) {
             1 => Self::Offline,
             2 => Self::Wifi,
             3 => Self::Connected,
+            4 => Self::Wired,
             _ => Self::Unknown,
         }
     }
     pub fn glyph(self) -> &'static str {
         match self {
             Self::Wifi => "wifi",
+            Self::Wired => "wired",
             Self::Offline => "offline",
             _ => "network",
         }
@@ -86,10 +97,19 @@ impl Network {
         match self {
             Self::Offline => "ネットワーク未接続",
             Self::Wifi => "Wi-Fi 接続",
+            Self::Wired => "有線 LAN 接続",
             Self::Connected => "ネットワーク接続",
             Self::Unknown => "ネットワーク",
         }
     }
+}
+#[test]
+fn wired_path_takes_precedence_without_treating_other_routes_as_ethernet() {
+    assert_eq!(Network::route(true, true, true).glyph(), "wired");
+    assert_eq!(Network::route(true, true, false), Network::Wired);
+    assert_eq!(Network::route(true, false, true), Network::Wifi);
+    assert_eq!(Network::route(true, false, false), Network::Connected);
+    assert_eq!(Network::route(false, true, true), Network::Offline);
 }
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {

@@ -1,8 +1,13 @@
+mod controls;
 mod indicators;
 mod launch;
+mod mixer;
 mod peek;
+mod previews;
 #[cfg(debug_assertions)]
 mod shots;
+mod tiles;
+mod wifi;
 use crate::{
     Event, Pointer,
     keys::{self, Key},
@@ -11,7 +16,7 @@ use crate::{
     panel::Panel,
     sound,
     status::{Battery, Input, Network},
-    windows::{self, Preview, Window},
+    windows::{self, Window},
 };
 use launch::{Category, Launcher};
 #[cfg(debug_assertions)]
@@ -39,6 +44,9 @@ pub enum Fly {
     Actions,
     Overflow,
     Sound,
+    Network,
+    Battery,
+    Control,
     View,
     Tray,
     Navigate,
@@ -51,6 +59,7 @@ pub enum Hit {
     Fold,
     Card(usize),
     Close(usize),
+    PreviewSetup(usize),
     Settings,
     Preferences(crate::preferences::Page),
     Indicator(usize),
@@ -59,6 +68,10 @@ pub enum Hit {
     Input,
     Page(i32),
     Tiles(i32),
+    EditTiles,
+    TileTitle(usize),
+    FinishTitle(bool),
+    RemoveTile(usize),
     Month(i32),
     Today,
     ZoomOut,
@@ -66,6 +79,10 @@ pub enum Hit {
     Toggle(OptionKey),
     Url(&'static str),
     Volume,
+    Brightness,
+    Panel(Fly),
+    Mixer(mixer::Action),
+    Wifi(wifi::Action),
     Outputs,
     Mute,
     Access,
@@ -89,6 +106,7 @@ pub enum OptionKey {
     Small,
     Auto,
     Fullscreen,
+    Maximized,
     Fit,
     Added,
     Light,
@@ -141,7 +159,7 @@ pub struct Bar {
     pub tip: String,
     pub cards: Vec<Card>,
     pub images: HashMap<u32, Id>,
-    receiver: Option<Receiver<Preview>>,
+    receiver: Option<previews::Batch>,
     peek_layer: Option<peek::Layer>,
     pub query: String,
     pub results: Vec<App>,
@@ -156,9 +174,14 @@ pub struct Bar {
     pub capture: bool,
     pub login: isize,
     pub sound: Option<(f32, bool)>,
+    mixer: mixer::Panel,
+    pub(crate) mix: sound::Mixer,
     pub current_output: Option<(u32, String)>,
+    can_mute: bool,
     pub network: Network,
+    wifi: wifi::Panel,
     pub battery: Option<Battery>,
+    brightness: Option<crate::brightness::Level>,
     battery_read: Instant,
     battery_retry: bool,
     pub input: Input,
@@ -168,7 +191,7 @@ pub struct Bar {
     peeking: bool,
     minimized: Vec<windows::Ax>,
     pub hidden: bool,
-    full: bool,
+    covered: bool,
     over_since: Instant,
     left: Instant,
     refreshed: Instant,
@@ -176,13 +199,13 @@ pub struct Bar {
     preview_time: Instant,
     check_permissions: Instant,
     scanned: Instant,
-    last_mouse: (f64, f64),
+    last_mouse: Option<(f64, f64)>,
     hover_done: bool,
     cycle: tenbar::window_order::Cycle,
     running_order: tenbar::window_order::RunningOrder,
     last_pid: HashMap<String, i32>,
     work_area: windows::WorkArea,
-    fitted_at: Instant,
+    checked_windows: Instant,
     pub window_counts: HashMap<i32, usize>,
     timer: Option<Id>,
     idle: bool,
@@ -256,12 +279,17 @@ impl Bar {
             capture: !demo && windows::screen_access(),
             login: if demo { 0 } else { mac::login_status() },
             current_output: None,
+            can_mute: demo,
+            mixer: Default::default(),
+            mix: Default::default(),
+            wifi: Default::default(),
             sound: if demo {
                 Some((0.64, false))
             } else {
                 sound::read()
             },
             battery,
+            brightness: None,
             battery_read: now,
             battery_retry: power.is_err(),
             network: if demo {
@@ -280,7 +308,7 @@ impl Bar {
             peeking: false,
             minimized: vec![],
             hidden: false,
-            full: false,
+            covered: false,
             over_since: now,
             left: now,
             refreshed: now,
@@ -288,13 +316,13 @@ impl Bar {
             preview_time: now,
             check_permissions: now,
             scanned: now,
-            last_mouse: (-1., -1.),
+            last_mouse: None,
             hover_done: false,
             cycle: Default::default(),
             running_order: Default::default(),
             last_pid: Default::default(),
             work_area: Default::default(),
-            fitted_at: now,
+            checked_windows: now,
             window_counts: HashMap::new(),
             timer: None,
             idle: false,
@@ -315,9 +343,8 @@ impl Bar {
         self.bar
             .material(self.config.light, self.config.transparent);
         self.timer = Some(self.bar.timer());
-        let (full, counts) = windows::overview(self.active, self.config.display);
-        self.full = self.config.hide_fullscreen && full;
-        self.window_counts = counts;
+        (self.covered, self.window_counts) =
+            windows::overview(self.active, &self.config, self.bar.frame);
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(&self.config.shortcuts);
         self.draw_bar();
@@ -361,7 +388,7 @@ impl Bar {
         if !self.config.fit_windows || self.config.auto_hide {
             self.work_area.restore()
         }
-        self.bar.fullscreen_strip(self.hidden && self.full);
+        self.bar.fullscreen_strip(self.hidden && self.covered);
         self.bar
             .set(layout::frame(&self.config, self.screen, self.hidden));
         self.bar.grip(
@@ -375,7 +402,8 @@ impl Bar {
         self.dismiss();
         self.hidden = false;
         self.screen = Self::screen(&self.config);
-        self.full = false;
+        self.covered = false;
+        self.checked_windows = Instant::now() - Duration::from_secs(1);
         self.check_permissions = Instant::now() - Duration::from_secs(3);
         self.layout();
         self.persist();
@@ -415,6 +443,7 @@ impl Bar {
             self.clear_indicator_drag();
             if matches!(self.fly, Fly::Start | Fly::Search) {
                 self.end_editor();
+                self.launcher.renaming = None;
             }
             if self.fly == Fly::Navigate && !self.demo {
                 self.bar.finish_editing()
@@ -430,6 +459,9 @@ impl Bar {
                 });
             }
             self.current_output = None;
+            self.brightness = None;
+            self.mixer = Default::default();
+            self.wifi = Default::default();
             self.fly = Fly::None;
             self.anchor = None;
             self.hot = None;
@@ -506,13 +538,7 @@ impl Bar {
                 30.,
             ),
             Fly::Start | Fly::Search => self.prepare_launcher(),
-            Fly::Preview => {
-                let n = self.card_count();
-                (
-                    n as f64 * 230. + 8.,
-                    if self.cards.len() > n { 210. } else { 178. },
-                )
-            }
+            Fly::Preview => self.preview_layout().size,
             Fly::Jump => self.menu.size(self.screen.h),
             Fly::Calendar => (360., 456.),
             Fly::Actions => {
@@ -524,6 +550,9 @@ impl Bar {
                 }
                 (396., self.screen.h)
             }
+            Fly::Network => self.prepare_wifi(),
+            Fly::Battery => self.prepare_controls(false),
+            Fly::Control => self.prepare_controls(true),
             Fly::Sound => {
                 if self.demo {
                     self.current_output = Some((1, "内蔵スピーカー".into()));
@@ -531,7 +560,7 @@ impl Bar {
                     self.sound = sound::read();
                     self.refresh_output();
                 }
-                (360., 100.)
+                self.prepare_mixer()
             }
             Fly::Tray => self.measure_indicators(),
             Fly::View => {
@@ -556,7 +585,7 @@ impl Bar {
             );
         }
         self.position(w, h);
-        if self.fly == Fly::View {
+        if matches!(self.fly, Fly::View | Fly::Preview) {
             self.request_previews()
         }
         self.draw_popup();
@@ -675,32 +704,7 @@ impl Bar {
                 layout::view_grid(self.pop.frame.w, self.pop.frame.h, self.cards.len());
             return (cols * rows).min(self.cards.len());
         }
-        let available = self.screen.w
-            - if self.config.edge.vertical() {
-                self.bar.frame.w
-            } else {
-                0.
-            };
-        self.cards
-            .len()
-            .min((((available - 8.) / 230.).floor() as usize).clamp(1, 6))
-    }
-    fn request_previews(&mut self) {
-        self.preview_time = Instant::now();
-        if self.demo || !self.capture || !self.config.previews {
-            return;
-        }
-        let wins: Vec<_> = self
-            .cards
-            .iter()
-            .skip(self.offset)
-            .take(self.card_count())
-            .filter_map(|c| c.window.clone())
-            .collect();
-        let (tx, rx) = mpsc::channel();
-        windows::capture(&wins, tx);
-        self.receiver = Some(rx);
-        self.images.retain(|id, _| wins.iter().any(|w| w.id == *id));
+        self.preview_layout().page(self.offset).len()
     }
     pub fn stacked(&self, app: &App) -> bool {
         app.running()
@@ -718,7 +722,11 @@ impl Bar {
         let previous = self.last_pid.get(&a.path);
         group.sort_by_key(|app| (app.pid != self.active, Some(&app.pid) != previous));
         let pids = group.iter().map(|app| app.pid).collect::<Vec<_>>();
-        let mut all = windows::for_apps(&pids);
+        let mut all = if self.demo {
+            HashMap::new()
+        } else {
+            windows::for_apps(&pids)
+        };
         for app in group {
             let wins = all.remove(&app.pid).unwrap_or_default();
             if wins.is_empty() {
@@ -742,7 +750,6 @@ impl Bar {
         }
         self.cards = cards;
         self.open(Fly::Preview, Item::App(index), focus);
-        self.request_previews();
     }
     fn app_click(&mut self, index: usize, new: bool, cycle: bool) {
         let Some(app) = self.apps.get(index).cloned() else {
@@ -903,44 +910,105 @@ impl Bar {
             || self.menu.has_focus()
             || (matches!(self.fly, Fly::Start | Fly::Search | Fly::Navigate) && self.bar.key())
     }
+    fn tracking_popup(&self, x: f64, y: f64) -> bool {
+        self.popup_down.is_some()
+            || self.down.is_some()
+            || self.indicator_held()
+            || self.bar.frame.touches_bar(x, y)
+            || (self.fly != Fly::Navigate && self.pop.frame.contains(x, y))
+            || self.menu.tracking(x, y)
+    }
+
+    fn auto_hide(&mut self, inside: bool, now: Instant) -> bool {
+        if self.hidden && inside {
+            self.hidden = false;
+            self.layout();
+            // Re-evaluate the stationary pointer against the expanded
+            // cells, even if it hasn't moved since the reveal.
+            self.last_mouse = None;
+            self.hover = None;
+            self.hover_done = false;
+            return true;
+        }
+        if !self.hidden
+            && !inside
+            && (self.config.auto_hide || self.covered)
+            && self.fly == Fly::None
+            && self.down.is_none()
+            && !self.indicator_held()
+            && now.saturating_duration_since(self.left) > Duration::from_millis(850)
+        {
+            self.hidden = true;
+            self.hover = None;
+            self.layout();
+            return true;
+        }
+        false
+    }
+
+    fn check_windows(&mut self, now: Instant) {
+        self.checked_windows = now;
+        // Test overlap against the expanded bar, even when we're only
+        // showing the two-point reveal strip. Otherwise it oscillates.
+        let bar = layout::frame(&self.config, self.screen, false);
+        if self.config.fit_windows
+            && !self.config.auto_hide
+            && self.ax
+            && self.fly == Fly::None
+            && self.down.is_none()
+            && !self.indicator_held()
+        {
+            self.work_area.update(&self.config, bar, self.active);
+        }
+        let (covered, counts) = windows::overview(self.active, &self.config, bar);
+        let redraw = self.window_counts != counts;
+        self.window_counts = counts;
+        if self.covered != covered {
+            self.covered = covered;
+            if !covered && !self.config.auto_hide {
+                self.hidden = false;
+            }
+            self.layout();
+        } else if redraw {
+            self.draw_bar();
+        }
+    }
     fn tick(&mut self) {
         let now = Instant::now();
         let (x, y) = mac::mouse();
         let b = self.bar.frame;
         let p = self.pop.frame;
-        let inside = b.contains(x, y);
+        let inside = b.touches_bar(x, y);
         let in_pop = !matches!(self.fly, Fly::None | Fly::Navigate) && p.contains(x, y);
+        if inside || in_pop {
+            self.left = now
+        }
+        let resized = self.auto_hide(inside, now);
         let idle =
             !inside && self.fly == Fly::None && self.down.is_none() && !self.indicator_held();
         if (idle || self.idle != idle)
             && let Some(timer) = &self.timer
         {
             unsafe {
-                let fire: Id = objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:if idle{0.46f64}else{0.04f64}];
+                // A click-through strip receives no mouseEntered: event.
+                let delay = if self.hidden {
+                    0.08f64
+                } else if idle {
+                    0.46
+                } else {
+                    0.04
+                };
+                let fire: Id =
+                    objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:delay];
                 let _: () = objc2::msg_send![&**timer,setFireDate:&*fire];
             }
         }
         self.idle = idle;
-        if inside || in_pop {
-            self.left = now
-        }
-        if self.hidden && inside {
-            self.hidden = false;
-            self.layout();
+        if resized {
             return;
         }
-        if !self.hidden
-            && (self.config.auto_hide || self.full)
-            && self.fly == Fly::None
-            && self.down.is_none()
-            && !self.indicator_held()
-            && self.left.elapsed().as_millis() > 850
-        {
-            self.hidden = true;
-            self.layout();
-        }
-        if (x, y) != self.last_mouse || self.down.is_some() {
-            self.last_mouse = (x, y);
+        if Some((x, y)) != self.last_mouse || self.down.is_some() {
+            self.last_mouse = Some((x, y));
             let hover = if inside {
                 self.item_at(x - b.x, b.y + b.h - y)
             } else {
@@ -981,6 +1049,9 @@ impl Bar {
             }
         }
         self.hover_rail(x, y);
+        if self.fly == Fly::Network {
+            self.poll_wifi();
+        }
         if self.fly == Fly::Jump {
             self.track_menu(x, y);
         }
@@ -1016,27 +1087,15 @@ impl Bar {
                             && self.hover.is_none()
                             && self.over_since.elapsed().as_millis() > 320))
             } else {
-                !self.pop.key() && self.opened.elapsed().as_millis() > 300
+                !self.pop.key()
+                    && !self.tracking_popup(x, y)
+                    && self.opened.elapsed().as_millis() > 300
             };
             if away {
                 self.dismiss()
             } else {
-                let mut changed = false;
-                if let Some(rx) = &self.receiver {
-                    for (id, img) in rx.try_iter() {
-                        self.images.insert(id, img.ns_image());
-                        changed = true
-                    }
-                }
-                if changed {
-                    self.draw_popup()
-                }
+                self.poll_previews(now);
                 self.update_peek(now, in_pop);
-                if self.preview_time.elapsed().as_millis()
-                    > if self.fly == Fly::View { 2000 } else { 850 }
-                {
-                    self.request_previews()
-                }
             }
         } else if self.fly == Fly::Tip {
             if (!inside && self.opened.elapsed().as_millis() > 1400)
@@ -1045,9 +1104,10 @@ impl Bar {
                 self.dismiss()
             }
         } else if self.fly != Fly::None
-            && !self.indicator_held()
+            && !self.tracking_popup(x, y)
             && !self.menu_focused()
             && self.opened.elapsed().as_millis() > 300
+            && self.left.elapsed().as_millis() > 300
         {
             self.dismiss()
         }
@@ -1066,30 +1126,19 @@ impl Bar {
             let time = Date::now();
 
             if (self.battery.is_some() || self.battery_retry)
-                && self.battery_read.elapsed() >= Duration::from_secs(30)
+                && self.battery_read.elapsed()
+                    >= Duration::from_secs(if matches!(self.fly, Fly::Battery | Fly::Control) {
+                        3
+                    } else {
+                        30
+                    })
                 && self.fly != Fly::Jump
                 && !self.indicator_held()
                 && self.down.is_none()
+                && self.refresh_battery(now)
+                && matches!(self.fly, Fly::Tray | Fly::Battery | Fly::Control)
             {
-                self.battery_read = now;
-                if let Ok(value) = Battery::read() {
-                    if self.battery_retry || self.battery.is_some() != value.is_some() {
-                        if self.fly == Fly::Tray {
-                            self.dismiss();
-                        }
-                        tenbar::tray::power(&mut self.config.tray, value.is_some());
-                        self.regroup();
-                    }
-                    if self.battery_retry || value != self.battery {
-                        self.battery = value;
-                        self.draw_bar();
-                        if self.fly == Fly::Tray {
-                            self.draw_popup();
-                        }
-                        self.refresh_preferences();
-                    }
-                    self.battery_retry = false;
-                }
+                self.draw_popup();
             }
             let network = Network::read();
             let input = Input::current();
@@ -1115,23 +1164,14 @@ impl Bar {
                     self.draw_popup();
                 }
             }
-            if front != self.active {
+            let active_changed = front != self.active;
+            if active_changed {
                 self.note_active(front);
                 self.check_permissions = now - Duration::from_secs(3)
             }
             self.active = front;
-            if self.config.fit_windows
-                && !self.config.auto_hide
-                && self.ax
-                && !self.hidden
-                && !self.full
-                && self.fly == Fly::None
-                && self.down.is_none()
-                && self.fitted_at.elapsed() >= Duration::from_secs(1)
-            {
-                self.fitted_at = now;
-                self.work_area
-                    .update(&self.config, self.bar.frame, self.active);
+            if active_changed || self.checked_windows.elapsed() >= Duration::from_millis(900) {
+                self.check_windows(now);
             }
             if changed && self.down.is_none() {
                 if self.fly == Fly::Navigate {
@@ -1153,29 +1193,26 @@ impl Bar {
             if self.fly == Fly::Calendar {
                 self.draw_popup()
             }
+            if self.fly == Fly::Control {
+                self.poll_controls(info_changed);
+            }
             if self.fly == Fly::Sound && (self.refresh_output() || sound_changed) {
                 self.draw_popup()
             }
+            self.poll_mixer();
         }
         if self.check_permissions.elapsed().as_secs() >= 3 {
             self.check_permissions = now;
             self.bar
                 .material(self.config.light, self.config.transparent);
             let screen = Self::screen(&self.config);
-            let (full, counts) = windows::overview(self.active, self.config.display);
-            let full = self.config.hide_fullscreen && full;
-            if self.window_counts != counts {
-                self.window_counts = counts;
-                self.draw_bar();
-            }
-            if full != self.full {
-                self.full = full;
-                if !full && !self.config.auto_hide {
-                    self.hidden = false
-                }
-                self.layout();
-            }
-            if screen != self.screen {
+            // macOS can reveal the menu bar while a full-screen flyout
+            // is being used. Don't cancel the gesture on a height change.
+            if screen != self.screen
+                && (self.fly == Fly::None
+                    || (screen.x, screen.y, screen.w)
+                        != (self.screen.x, self.screen.y, self.screen.w))
+            {
                 self.dismiss();
                 self.screen = screen;
                 self.layout()
@@ -1220,9 +1257,18 @@ impl Bar {
         }
     }
     fn scroll(&mut self, amount: i32) {
+        if self.fly == Fly::Preview {
+            let strip = self.preview_layout();
+            let offset = strip.scroll(self.offset, amount);
+            if offset != self.offset {
+                self.selected = self.selected.clamp(offset, strip.page(offset).end - 1);
+                self.switch_preview_page(offset);
+            }
+            return;
+        }
         let length = if matches!(self.fly, Fly::Start | Fly::Search) {
             self.launch_length()
-        } else if matches!(self.fly, Fly::Preview | Fly::View) {
+        } else if self.fly == Fly::View {
             self.cards.len()
         } else {
             self.results.len()
@@ -1238,6 +1284,7 @@ impl Bar {
         } else {
             amount as isize
         };
+        let previous = self.offset;
         self.offset = (self.offset / cols).saturating_add_signed(delta).min(max) * cols;
         self.selected = self
             .selected
@@ -1245,7 +1292,7 @@ impl Bar {
             .min(self.offset + cols * rows - 1)
             .min(length.saturating_sub(1));
         self.hot = None;
-        if matches!(self.fly, Fly::Preview | Fly::View) {
+        if self.fly == Fly::View && self.offset != previous {
             self.request_previews()
         }
         self.draw_popup();
@@ -1267,14 +1314,19 @@ impl Bar {
         self.follow_selection(n);
     }
     fn follow_selection(&mut self, n: usize) {
+        if self.fly == Fly::Preview {
+            self.switch_preview_page(self.preview_layout().page(self.selected).start);
+            return;
+        }
         let (cols, rows) = if self.fly == Fly::View {
             layout::view_grid(self.pop.frame.w, self.pop.frame.h, n)
         } else {
             (1, self.rows())
         };
         self.hot = None;
+        let previous = self.offset;
         self.offset = layout::grid_offset(self.offset, self.selected, cols, rows);
-        if matches!(self.fly, Fly::Preview | Fly::View) {
+        if self.fly == Fly::View && self.offset != previous {
             self.request_previews()
         }
         self.draw_popup();
@@ -1345,9 +1397,13 @@ impl Bar {
         if self.hits.is_empty() {
             return;
         }
-        if self.fly == Fly::Sound
+        if self.fly == Fly::Control && self.brightness_key(code) {
+            return;
+        }
+        if matches!(self.fly, Fly::Control | Fly::Sound)
             && matches!(code, 123..=126)
-            && matches!(self.panel_focus, None | Some(Hit::Volume))
+            && (self.panel_focus == Some(Hit::Volume)
+                || self.fly == Fly::Sound && self.panel_focus.is_none())
             && let Some((v, _)) = self.sound
         {
             self.panel_focus = Some(Hit::Volume);
@@ -1364,7 +1420,11 @@ impl Bar {
                 && self.hits.iter().any(|(t, _)| *t == hit)
             {
                 if hit == Hit::Volume {
-                    self.set_volume(None);
+                    if self.can_mute {
+                        self.set_volume(None);
+                    } else {
+                        self.message("この機器では消音できません。音量を 0 にしてください");
+                    }
                 } else {
                     self.action(hit, false);
                 }
@@ -1403,7 +1463,20 @@ impl Bar {
         self.draw_popup();
     }
     fn keyboard(&mut self, code: u16) {
-        if matches!(self.fly, Fly::Sound | Fly::Actions) {
+        if self.fly == Fly::Start && self.tile_key(code) {
+            return;
+        }
+        if self.fly == Fly::Network {
+            self.wifi_key(code);
+            return;
+        }
+        if self.fly == Fly::Sound && self.mixer_key(code) {
+            return;
+        }
+        if matches!(
+            self.fly,
+            Fly::Sound | Fly::Actions | Fly::Battery | Fly::Control
+        ) {
             self.quick_key(code);
             return;
         }
@@ -1502,6 +1575,16 @@ impl Bar {
     }
     pub fn action(&mut self, hit: Hit, new: bool) {
         match hit {
+            Hit::EditTiles => self.edit_tiles(),
+            Hit::TileTitle(i) => self.rename_group(i),
+            Hit::FinishTitle(save) => self.finish_title(save),
+            Hit::RemoveTile(i) => self.remove_tile(i),
+            Hit::Index(_, path) if self.fly == Fly::Start && self.launcher.edit_tiles => {
+                self.command(Command::Pin(path, true))
+            }
+            Hit::Tile(i, _) if self.fly == Fly::Start && self.launcher.edit_tiles => {
+                self.select_tile(i)
+            }
             Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path) => {
                 self.dismiss();
                 let app = self.running.iter().find(|a| a.path == path);
@@ -1520,6 +1603,7 @@ impl Bar {
                     self.raise(&c)
                 }
             }
+            Hit::PreviewSetup(_) => self.show_preferences(crate::preferences::Page::Preview),
             Hit::Close(i) => {
                 let Some(c) = self.cards.get(i).cloned() else {
                     return;
@@ -1570,9 +1654,14 @@ impl Bar {
             Hit::Toggle(k) => self.option(k),
             Hit::Url(s) => {
                 self.dismiss();
-                mac::open_url(s);
+                if !self.demo && !mac::open_url(s) {
+                    self.message("システム設定を開けませんでした");
+                }
             }
-            Hit::Volume => {}
+            Hit::Volume | Hit::Brightness => {}
+            Hit::Panel(panel) => self.quick_panel(panel),
+            Hit::Mixer(action) => self.mixer_action(action),
+            Hit::Wifi(action) => self.wifi_action(action),
             Hit::Mute => self.set_volume(None),
             Hit::Outputs => self.output_menu(),
             Hit::Menu(index) => self.menu_click(index),
@@ -1638,6 +1727,7 @@ impl Bar {
         }
     }
     pub fn restore_windows(&mut self) {
+        self.mix = Default::default();
         self.work_area.restore();
         if self.showing_desktop() {
             self.restore_desktop()
@@ -1653,8 +1743,11 @@ impl Bar {
     }
     fn refresh_output(&mut self) -> bool {
         let id = sound::device();
+        let can_mute = id.is_some_and(sound::can_mute);
+        let capability_changed = can_mute != self.can_mute;
+        self.can_mute = can_mute;
         if self.current_output.as_ref().map(|(id, _)| *id) == id {
-            return false;
+            return capability_changed;
         }
         if matches!(self.popup_down, Some(Hit::Volume | Hit::Mute)) {
             self.popup_down = None;
@@ -1684,6 +1777,7 @@ impl Bar {
             }
             self.sound = sound::read();
         }
+        self.draw_bar();
         self.draw_popup()
     }
     fn volume(&mut self, x: f64) {
@@ -1706,6 +1800,21 @@ impl Bar {
         self.save()
     }
     fn pop_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
+        if self.fly == Fly::Start
+            && self.launcher.renaming.is_some()
+            && !matches!(self.hit_at(x, y), Some(Hit::FinishTitle(_)))
+        {
+            if matches!(kind, Pointer::Down) {
+                self.finish_title(true)
+            }
+            if matches!(kind, Pointer::Up) {
+                self.popup_down = None;
+            }
+            return;
+        }
+        if self.fly == Fly::Sound && self.mixer_mouse(x, y, kind) {
+            return;
+        }
         if self.indicator_pointer(true, x, y, kind) {
             return;
         }
@@ -1723,11 +1832,15 @@ impl Bar {
                 self.popup_down = hit.clone();
                 if hit == Some(Hit::Volume) {
                     self.volume(x)
+                } else if hit == Some(Hit::Brightness) {
+                    self.brightness_at(x)
                 }
             }
             Pointer::Drag => {
                 if self.popup_down == Some(Hit::Volume) {
                     self.volume(x)
+                } else if self.popup_down == Some(Hit::Brightness) {
+                    self.brightness_at(x)
                 } else if self.fly == Fly::Start
                     && matches!(
                         self.popup_down,
@@ -1742,10 +1855,12 @@ impl Bar {
                 }
             }
             Pointer::Up => {
-                let (mx, my) = mac::mouse();
+                let p = self.pop.frame;
+                let (mx, my) = (p.x + x, p.y + p.h - y);
                 let down = self.popup_down.take();
                 self.launcher.drag_target = None;
                 if self.bar.frame.contains(mx, my)
+                    && !p.contains(mx, my)
                     && let Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) =
                         &down
                 {
@@ -1757,8 +1872,7 @@ impl Bar {
                     && let Some(Hit::Tile(to, _)) = &hit
                 {
                     tenbar::launcher::move_tile(&mut self.config.tiles, path.clone(), *to);
-                    self.save();
-                    self.start();
+                    self.refresh_tiles();
                 } else if down == hit
                     && let Some(h) = hit
                 {
@@ -1777,11 +1891,12 @@ impl Bar {
                         .unwrap_or_else(|| App::from_path(&path));
                     self.app_menu(a, None)
                 }
-                Some(Hit::Card(i) | Hit::Close(i)) => {
+                Some(Hit::Card(i) | Hit::Close(i) | Hit::PreviewSetup(i)) => {
                     if let Some(c) = self.cards.get(i).cloned() {
                         self.app_menu(c.app, c.window)
                     }
                 }
+                _ if self.fly == Fly::Start && x >= tenbar::launcher::GRID => self.edit_tiles(),
                 _ => self.settings_menu(),
             },
             Pointer::Middle => match hit {
@@ -1795,6 +1910,7 @@ impl Bar {
                 let step = if d > 0. { -1 } else { 1 };
                 match self.fly {
                     Fly::Calendar => self.action(Hit::Month(step), false),
+                    Fly::Network => self.wifi_scroll(step),
                     Fly::Jump => self.menu_key(if step > 0 { 125 } else { 126 }),
                     Fly::Start if x >= tenbar::launcher::GRID => {
                         self.action(Hit::Tiles(step), false)
@@ -1980,7 +2096,8 @@ impl Bar {
             }
             Event::Submenu(x, y, kind) => self.child_mouse(x, y, kind),
             Event::Text => {
-                if matches!(self.fly, Fly::Start | Fly::Search) {
+                if matches!(self.fly, Fly::Start | Fly::Search) && self.launcher.renaming.is_none()
+                {
                     let text = if self.search_box().is_some() {
                         self.bar.text()
                     } else {
@@ -2019,15 +2136,11 @@ pub fn check_capture() -> Result<(), String> {
         let date: Id = objc2::msg_send![objc2::class!(NSDate),dateWithTimeIntervalSinceNow:0.16f64];
         let _: () = objc2::msg_send![&*runloop,runUntilDate:&*date];
     }
-    let frame = state.pop.frame;
     let id = state.pop.number();
-    let own = Window {
-        ax: None,
-        title: String::new(),
-        minimized: false,
-        id,
-        frame,
-    };
+    let own = windows::list(std::process::id() as i32)
+        .into_iter()
+        .find(|w| w.id == id)
+        .ok_or("the test window was not enumerated as shareable")?;
     let small = check_size(&own, false)?;
     let large = check_size(&own, true)?;
     state.pop.hide();
@@ -2040,10 +2153,11 @@ pub fn check_capture() -> Result<(), String> {
 fn check_size(own: &Window, detail: bool) -> Result<(f64, f64), String> {
     let (tx, rx) = mpsc::channel();
     let start = Instant::now();
+    let pid = std::process::id() as i32;
     if detail {
-        windows::peek(own, tx)
+        windows::peek(pid, own, tx)
     } else {
-        windows::capture(std::slice::from_ref(own), tx);
+        windows::capture(&[(pid, own)], tx);
     }
     loop {
         match rx.try_recv() {

@@ -10,13 +10,17 @@
     <key>CFBundleDisplayName</key><string>TenBar</string>
     <key>CFBundleIconFile</key><string>TenBar.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>0.3.0</string>
+    <key>CFBundleVersion</key><string>4</string>
+    <key>CFBundleShortVersionString</key><string>0.4.0</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>電源メニューで選んだときに、Mac の再起動・システム終了の確認画面を開きます。</string>
     <key>NSAccessibilityUsageDescription</key><string>窓の切り替え・最小化・閉じる操作、選択したメニューバー項目の呼び出し、⌘ 単押しに使用します。</string>
     <key>NSInputMonitoringUsageDescription</key><string>⌘ の単押しでスタートを開きます。文字入力を保存しません。</string>
     <key>NSScreenCaptureUsageDescription</key><string>カーソルを合わせたアプリのウィンドウをサムネイルで表示します。</string>
+    <key>NSAudioCaptureUsageDescription</key><string>個別の音量を調節するため、選んだアプリの再生音をこのMac内で処理して同じ機器に出力します。音声の保存・送信は行いません。</string>
+    <key>NSLocationUsageDescription</key><string>Wi-Fi 一覧を開いたときに、接続中と周囲のネットワーク名を表示します。位置の測定や履歴の保存は行いません。</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Wi-Fi 一覧を開いたときに、接続中と周囲のネットワーク名を表示します。位置の測定や履歴の保存は行いません。</string>
 </dict>
 </plist>

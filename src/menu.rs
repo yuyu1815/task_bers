@@ -15,6 +15,7 @@ pub const SOUND_URL: &str = "x-apple.systempreferences:com.apple.Sound-Settings.
 pub const NET_URL: &str = "x-apple.systempreferences:com.apple.Network-Settings.extension";
 pub const KEYBOARD_URL: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
 pub const WIFI_URL: &str = "x-apple.systempreferences:com.apple.wifi-settings-extension";
+pub const DISPLAY_URL: &str = "x-apple.systempreferences:com.apple.Displays-Settings.extension";
 pub const BATTERY_URL: &str = "x-apple.systempreferences:com.apple.Battery-Settings.extension";
 pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings";
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
@@ -55,6 +56,8 @@ pub enum Command {
     Calendar,
     View,
     Sleep,
+    MacPower(crate::power::Dialog),
+    Relaunch,
 }
 impl Bar {
     fn row(&mut self, name: impl Into<String>, command: Command, checked: bool) -> Row {
@@ -80,6 +83,11 @@ impl Bar {
         self.show_app_menu(a, None, true)
     }
     fn show_app_menu(&mut self, a: App, win: Option<Window>, windows_only: bool) {
+        let start = (self.fly == Fly::Start).then_some(flyout::StartPosition {
+            offset: self.offset,
+            tiles: self.launcher.tile_offset,
+            editing: self.launcher.edit_tiles,
+        });
         let point = if matches!(
             self.fly,
             Fly::Start | Fly::Search | Fly::View | Fly::Preview | Fly::Overflow
@@ -91,6 +99,7 @@ impl Bar {
             None
         };
         self.prepare();
+        self.menu.start = start;
         let anchor = self
             .apps
             .iter()
@@ -365,18 +374,7 @@ impl Bar {
         assert!(!mac::can_quit(&this));
     }
     pub fn network_menu(&mut self) {
-        let close = self.fly == Fly::Jump && self.anchor == Some(Item::Network);
-        self.prepare();
-        if close {
-            return;
-        }
-        let rows = vec![
-            Row::new(self.network.description(), 0, false),
-            self.action_row("Wi-Fi", Hit::Url(WIFI_URL)).icon("wifi"),
-            self.action_row("ネットワーク設定", Hit::Url(NET_URL))
-                .icon("network"),
-        ];
-        self.show_menu(rows, Item::Network, None)
+        self.switch(Fly::Network, Item::Network)
     }
     pub fn output_menu(&mut self) {
         let selected = self.current_output.as_ref().map(|(id, _)| *id);
@@ -449,19 +447,27 @@ impl Bar {
         self.show_menu(rows, Item::Start, None)
     }
     pub fn power_menu(&mut self) {
-        let point = mac::mouse();
+        use crate::power::Dialog;
+        let point = (!self.demo && !self.launcher.keyboard).then(mac::mouse);
         self.prepare();
         let rows = vec![
+            Row::new("Mac", 0, false),
             self.row("スリープ…", Command::Sleep, false),
+            self.row("再起動…", Command::MacPower(Dialog::Restart), false)
+                .icon("restart"),
+            self.row("システム終了…", Command::MacPower(Dialog::ShutDown), false)
+                .icon("power"),
             self.action_row(
                 "ロック画面の設定",
                 Hit::Url("x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension"),
             ),
             Row::sep(),
+            self.row("TenBar を再起動", Command::Relaunch, false)
+                .icon("restart"),
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
-        self.show_menu(rows, Item::Start, Some(point));
+        self.show_menu(rows, Item::Start, point);
     }
     pub fn indicator_menu(&mut self, i: usize, pointer: bool) {
         use crate::preferences::Page;
@@ -485,6 +491,8 @@ impl Bar {
             Source::Sound => Some(SOUND_URL),
             Source::Language => Some(KEYBOARD_URL),
             Source::Actions => Some(NOTIFY_URL),
+            Source::Power => Some(BATTERY_URL),
+            Source::Control => Some(SYSTEM_URL),
             _ => None,
         } {
             rows.push(self.action_row("Mac の設定を開く", Hit::Url(url)));
@@ -572,6 +580,7 @@ impl Bar {
             Small => &mut c.small,
             Auto => &mut c.auto_hide,
             Fullscreen => &mut c.hide_fullscreen,
+            Maximized => &mut c.hide_maximized,
             Fit => &mut c.fit_windows,
             Added => &mut c.show_added,
             Light => &mut c.light,
@@ -689,14 +698,25 @@ impl Bar {
                 self.draw_bar();
                 return;
             }
-            Pin(path, tile) => toggle(
-                if tile {
-                    &mut self.config.tiles
-                } else {
-                    &mut self.config.pins
-                },
-                &path,
-            ),
+            Pin(path, tile) => {
+                let adding_tile = tile && !self.config.tiles.contains(&path);
+                toggle(
+                    if tile {
+                        &mut self.config.tiles
+                    } else {
+                        &mut self.config.pins
+                    },
+                    &path,
+                );
+                if matches!(self.fly, Fly::Start | Fly::Search) {
+                    if adding_tile && self.fly == Fly::Start {
+                        // refresh_tiles clamps this to the last visible page.
+                        self.launcher.tile_offset = self.config.tiles.len();
+                    }
+                    self.refresh_tiles();
+                    return;
+                }
+            }
             Action(hit) => return self.action(hit, false),
             New(path) => return self.action(Hit::Launch(path), true),
             Terminate(app, force) => {
@@ -767,15 +787,42 @@ impl Bar {
             Quick => return self.switch(Fly::Actions, Item::Actions),
             Calendar => return self.switch(Fly::Calendar, Item::Clock),
             View => return self.switch(Fly::View, Item::View),
+            MacPower(dialog) => {
+                if !self.demo && !dialog.show() {
+                    self.message("確認画面を開けませんでした。Apple メニューから操作してください")
+                }
+                return;
+            }
+            Relaunch => {
+                if self.demo {
+                    return;
+                }
+                if self.store.dirty {
+                    self.persist();
+                    if self.store.dirty {
+                        return;
+                    }
+                }
+                if crate::power::relaunch().is_ok() {
+                    self.quit();
+                } else {
+                    self.message("TenBar を再起動できませんでした")
+                }
+                return;
+            }
             Sleep => {
-                if mac::confirm(
-                    "Mac をスリープしますか？",
-                    "作業中のアプリはそのまま残ります。",
-                    "スリープ",
-                ) {
-                    let _ = std::process::Command::new("/usr/bin/pmset")
+                if !self.demo
+                    && mac::confirm(
+                        "Mac をスリープしますか？",
+                        "作業中のアプリはそのまま残ります。",
+                        "スリープ",
+                    )
+                    && !std::process::Command::new("/usr/bin/pmset")
                         .arg("sleepnow")
-                        .status();
+                        .status()
+                        .is_ok_and(|s| s.success())
+                {
+                    self.message("スリープできませんでした");
                 }
                 return;
             }

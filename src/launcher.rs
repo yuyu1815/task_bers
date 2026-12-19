@@ -141,7 +141,7 @@ pub fn tile_rows(height: f64) -> usize {
 pub fn start_dimensions(c: &crate::model::Config, width: f64, height: f64) -> (f64, f64) {
     let n = usize::from(c.start_groups)
         .min(groups(width))
-        .min(c.tiles.len().div_ceil(6));
+        .min(c.tiles.len().div_ceil(6).max(1));
     (
         (GRID * (n + 1) as f64).min(width),
         f64::from(c.start_height)

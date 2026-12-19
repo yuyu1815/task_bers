@@ -1,13 +1,16 @@
 //! Only public APIs. Accessibility handles stay on their originating thread. Preview
 //! images are retained in memory only while the corresponding flyout exists.
 mod area;
+mod catalog;
 pub mod extras;
-use crate::mac::{Id, array, get, ns, string};
+mod thumbnail;
+use crate::mac::{Id, array, get, ns};
 pub use area::WorkArea;
-use block2::RcBlock;
+pub use catalog::{for_apps, list};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSSize, NSString};
-use std::{collections::HashMap, ffi::c_void, ptr::null, sync::mpsc::Sender};
+use std::{collections::HashMap, ffi::c_void, ptr::null};
+pub use thumbnail::{capture, peek};
 
 type Ptr = *const c_void;
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -127,114 +130,6 @@ impl Window {
 fn number(dict: &AnyObject, key: &str) -> f64 {
     get(dict, key).map_or(0., |n| unsafe { msg_send![&*n, doubleValue] })
 }
-fn visible(pids: &[i32]) -> HashMap<i32, Vec<Window>> {
-    unsafe {
-        let mut result = HashMap::new();
-        let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) else {
-            return result;
-        };
-        for w in array(&wins) {
-            let pid = number(&w, "kCGWindowOwnerPID") as i32;
-            if !pids.contains(&pid) {
-                continue;
-            }
-            let Some(bounds) = window_rect(&w) else {
-                continue;
-            };
-            result.entry(pid).or_insert_with(Vec::new).push(Window {
-                ax: None,
-                title: get(&w, "kCGWindowName").map_or_else(String::new, |s| string(&s)),
-                id: number(&w, "kCGWindowNumber") as u32,
-                minimized: false,
-                frame: bounds,
-            });
-        }
-        result
-    }
-}
-
-pub fn list(pid: i32) -> Vec<Window> {
-    if pid <= 0 {
-        return vec![];
-    }
-    with_accessibility(pid, visible(&[pid]).remove(&pid).unwrap_or_default())
-}
-pub fn for_apps(pids: &[i32]) -> HashMap<i32, Vec<Window>> {
-    let mut result = visible(pids);
-    if trusted() {
-        for &pid in pids {
-            let list = with_accessibility(pid, result.remove(&pid).unwrap_or_default());
-            result.insert(pid, list);
-        }
-    }
-    result
-}
-fn with_accessibility(pid: i32, mut onscreen: Vec<Window>) -> Vec<Window> {
-    if !trusted() {
-        return onscreen;
-    }
-    unsafe {
-        let handle = AXUIElementCreateApplication(pid);
-        if handle.is_null() {
-            return onscreen;
-        }
-        let app = Ax(handle);
-        AXUIElementSetMessagingTimeout(handle, 0.12);
-        let Some(wins) = app.attr("AXWindows") else {
-            return onscreen;
-        };
-        let mut result = vec![];
-        for i in 0..CFArrayGetCount(wins.0).min(100) {
-            let w = Ax(CFRetain(CFArrayGetValueAtIndex(wins.0, i)));
-            AXUIElementSetMessagingTimeout(w.0, 0.10);
-            let title = w
-                .attr("AXTitle")
-                .map_or_else(String::new, |s| string(&*s.0.cast::<AnyObject>()));
-            let minimized = w.flag("AXMinimized");
-            let frame = if !minimized && onscreen.len() > 1 {
-                w.frame()
-            } else {
-                None
-            };
-            let index = onscreen
-                .iter()
-                .position(|v| {
-                    frame.is_some_and(|f| tenbar::layout::near(f, v.frame, 2.))
-                        && (v.title == title || v.title.is_empty())
-                })
-                .or_else(|| onscreen.iter().position(|v| v.title == title))
-                .or_else(|| onscreen.iter().position(|v| v.title.is_empty()));
-            let mut win = if !minimized && let Some(j) = index {
-                onscreen.remove(j)
-            } else {
-                Window {
-                    ax: None,
-                    title: String::new(),
-                    minimized,
-                    id: 0,
-                    frame: Default::default(),
-                }
-            };
-            win.ax = Some(w);
-            if !title.is_empty() {
-                win.title = title
-            }
-            result.push(win);
-        }
-        if result.is_empty() {
-            return onscreen;
-        }
-        // AXWindows is not necessarily ordered by recency. Prefer the
-        // application's focused window when it still exists.
-        if result.len() > 1
-            && let Some(focused) = app.attr("AXFocusedWindow")
-        {
-            result.sort_by_key(|w| w.ax.as_ref().is_none_or(|a| CFEqual(a.0, focused.0) == 0));
-        }
-        result
-    }
-}
-
 // Match the native `CGImageRef` type encoding used by both AppKit and
 // ScreenCaptureKit. This type is never constructed or dereferenced here.
 #[repr(C)]
@@ -262,61 +157,6 @@ impl Image {
     }
 }
 pub type Preview = (u32, Image);
-pub fn capture(wins: &[Window], send: Sender<Preview>) {
-    request(wins, send, (440., 280.))
-}
-pub fn peek(win: &Window, send: Sender<Preview>) {
-    request(std::slice::from_ref(win), send, (1920., 1200.))
-}
-fn request(wins: &[Window], send: Sender<Preview>, limit: (f64, f64)) {
-    let wanted: Vec<_> = wins
-        .iter()
-        .filter(|w| w.id != 0)
-        .map(|w| (w.id, (w.frame.w, w.frame.h)))
-        .collect();
-    if wanted.is_empty() || !screen_access() {
-        return;
-    }
-    let block = RcBlock::new(move |content: *mut AnyObject, _error: *mut AnyObject| {
-        if content.is_null() {
-            if cfg!(debug_assertions) && !_error.is_null() {
-                eprintln!("ScreenCaptureKit: {}", unsafe { string(&*_error) })
-            }
-            return;
-        }
-        unsafe {
-            let windows: Id = msg_send![content, windows];
-            for w in array(&windows) {
-                let id: u32 = msg_send![&*w, windowID];
-                let Some((_, (width, height))) = wanted.iter().find(|(n, _)| *n == id) else {
-                    continue;
-                };
-                let raw: objc2::rc::Allocated<AnyObject> =
-                    msg_send![class!(SCContentFilter), alloc];
-                let filter: Id = msg_send![raw,initWithDesktopIndependentWindow:&*w];
-                let config: Id = msg_send![class!(SCStreamConfiguration), new];
-                let factor = (limit.0 / width).min(limit.1 / height).min(1.);
-                let _: () = msg_send![&*config,setWidth:((width*factor) as usize).max(2)];
-                let _: () = msg_send![&*config,setHeight:((height*factor) as usize).max(2)];
-                let _: () = msg_send![&*config,setShowsCursor:false];
-                let tx = send.clone();
-                let callback = RcBlock::new(move |img: *const CGImage, _err: *mut AnyObject| {
-                    if cfg!(debug_assertions) && !_err.is_null() {
-                        eprintln!("ScreenCaptureKit: {}", string(&*_err))
-                    }
-                    if !img.is_null() {
-                        let _ = tx.send((id, Image(CGImageRetain(img.cast()))));
-                    }
-                });
-                let _: () = msg_send![class!(SCScreenshotManager),captureImageWithFilter:&*filter,configuration:&*config,completionHandler:&*callback];
-            }
-        }
-    });
-    unsafe {
-        let _: () = msg_send![class!(SCShareableContent),getShareableContentExcludingDesktopWindows:true,onScreenWindowsOnly:true,completionHandler:&*block];
-    }
-}
-
 pub fn request_access() {
     unsafe {
         let yes: Id = msg_send![class!(NSNumber),numberWithBool:true];
@@ -332,7 +172,13 @@ unsafe extern "C" {
     fn CGDisplayIsActive(id: u32) -> u32;
 }
 fn window_rect(w: &AnyObject) -> Option<tenbar::layout::Rect> {
-    if number(w, "kCGWindowLayer") != 0. || number(w, "kCGWindowAlpha") <= 0. {
+    if number(w, "kCGWindowLayer") != 0. {
+        return None;
+    }
+    window_bounds(w)
+}
+fn window_bounds(w: &AnyObject) -> Option<tenbar::layout::Rect> {
+    if number(w, "kCGWindowAlpha") <= 0. {
         return None;
     }
     let b = get(w, "kCGWindowBounds")?;
@@ -347,9 +193,14 @@ fn window_rect(w: &AnyObject) -> Option<tenbar::layout::Rect> {
 
 /// The idle scan needs only counts and geometry. Never request titles,
 /// accessibility objects or images to draw the indicators on the bar.
-pub fn overview(pid: i32, display: u32) -> (bool, HashMap<i32, usize>) {
+pub fn overview(
+    pid: i32,
+    config: &tenbar::model::Config,
+    bar: tenbar::layout::Rect,
+) -> (bool, HashMap<i32, usize>) {
+    let display = config.display;
     let mut counts = HashMap::new();
-    let mut full = false;
+    let mut covered = None;
     unsafe {
         let id = if display == 0 || CGDisplayIsActive(display) == 0 {
             CGMainDisplayID()
@@ -357,14 +208,33 @@ pub fn overview(pid: i32, display: u32) -> (bool, HashMap<i32, usize>) {
             display
         };
         let screen = crate::mac::bounds(CGDisplayBounds(id));
+        let area = crate::mac::quartz_work_area(id, bar);
         if let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) {
             for w in array(&wins) {
                 let Some(a) = window_rect(&w) else { continue };
                 let owner = number(&w, "kCGWindowOwnerPID") as i32;
                 *counts.entry(owner).or_default() += 1;
-                full |= owner == pid && pid > 0 && tenbar::layout::covers_display(a, screen);
+                // Front to back. A second, maximized window underneath
+                // the active one must not control the taskbar.
+                if covered.is_none()
+                    && owner == pid
+                    && pid > 0
+                    && a.x < screen.x + screen.w
+                    && a.x + a.w > screen.x
+                    && a.y < screen.y + screen.h
+                    && a.y + a.h > screen.y
+                {
+                    covered = Some(if tenbar::layout::covers_display(a, screen) {
+                        config.hide_fullscreen
+                    } else {
+                        config.hide_maximized
+                            && area.is_some_and(|(visible, strip)| {
+                                tenbar::layout::obscured_by_bar(a, visible, strip)
+                            })
+                    });
+                }
             }
         }
     }
-    (full, counts)
+    (covered.unwrap_or(false), counts)
 }

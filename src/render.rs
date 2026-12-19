@@ -307,6 +307,9 @@ impl Bar {
             Fly::Calendar => self.calendar_scene(&mut s, &t, w, h),
             Fly::Preview => self.preview_scene(&mut s, &t, w, h),
             Fly::Actions => self.actions_scene(&mut s, &t, w, h),
+            Fly::Network => self.wifi_scene(&mut s, &t, w, h),
+            Fly::Battery => self.battery_scene(&mut s, &t, w, h),
+            Fly::Control => self.control_scene(&mut s, &t, w, h),
             Fly::Sound => self.sound_scene(&mut s, &t, w),
             Fly::Jump => self.menu_scene(&mut s, &t),
             Fly::Tray => self.indicator_panel(&mut s, &t),
@@ -326,7 +329,8 @@ impl Bar {
         self.pop.update(s)
     }
     fn pager(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64, n: usize) {
-        if n <= self.rows() {
+        let rows = self.rows();
+        if n <= rows {
             return;
         }
         s.center(
@@ -334,7 +338,7 @@ impl Bar {
             format!(
                 "{} – {}  /  {}",
                 self.offset + 1,
-                (self.offset + self.rows()).min(n),
+                (self.offset + rows).min(n),
                 n
             ),
             t.hint,
@@ -342,10 +346,20 @@ impl Bar {
         );
         for (x, dir, glyph) in [(8., -1, "tray"), (w - 52., 1, "down")] {
             let a = r(x, h - 30., 44., 28.);
-            if self.hit(Hit::Page(dir), a) {
+            let enabled = self.fly != Fly::Preview
+                || if dir < 0 {
+                    self.offset > 0
+                } else {
+                    self.offset + rows < n
+                };
+            if enabled && self.hit(Hit::Page(dir), a) {
                 s.fill(a, t.hover)
             }
-            s.glyph(glyph, a.center(14., 14.), t.fg)
+            s.glyph(
+                glyph,
+                a.center(14., 14.),
+                if enabled { t.fg } else { t.line },
+            )
         }
     }
     fn list_scene(&mut self, s: &mut Scene, t: &Theme, row: Rect) {
@@ -433,21 +447,21 @@ impl Bar {
         self.pager(s, t, w, h, self.cards.len());
     }
     fn preview_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
-        let count = self.card_count();
-        let step = (w - 8.) / count.max(1) as f64;
-        for i in 0..count {
-            let index = i + self.offset;
-            let b = r(4. + i as f64 * step, 4., step, 170.);
-            self.window_card(s, t, index, b);
+        let strip = self.preview_layout();
+        s.background(r(0., 0., w, h), t.panel, 0.9);
+        for index in strip.page(self.offset) {
+            self.window_card(s, t, index, strip.cells[index]);
         }
         self.pager(s, t, w, h, self.cards.len());
     }
     fn window_card(&mut self, s: &mut Scene, t: &Theme, index: usize, b: Rect) {
+        use tenbar::layout::preview;
+
         let Some(c) = self.cards.get(index).cloned() else {
             return;
         };
         let over = self.hit(Hit::Card(index), b);
-        let close = b.at(b.w - 33., 0., 33., 30.);
+        let close = preview::close(b);
         let can_close = c
             .window
             .as_ref()
@@ -467,8 +481,10 @@ impl Bar {
             .filter(|s| !s.is_empty())
             .unwrap_or(&c.app.name);
         s.image(b.at(6., 5., 20., 20.), self.icon(&c.app.path));
-        s.text(b.at(31., 0., b.w - 68., 30.), title, t.fg, 12.);
-        if can_close && (over || closing) {
+        let show_close = can_close && (over || closing);
+        let title_width = b.w - 37. - if show_close { close.w } else { 0. };
+        s.text(b.at(31., 0., title_width, 30.), title, t.fg, 12.);
+        if show_close {
             if closing {
                 s.fill(close, 0xe81123)
             }
@@ -478,36 +494,76 @@ impl Bar {
                 if closing { WHITE } else { t.fg },
             );
         }
-        let body = b.at(6., 32., b.w - 12., b.h - 38.);
-        s.fill(body, t.bg);
+        let body = preview::body(b);
+        // Keep the normal click target everywhere except the explicit
+        // setup link. A hover alone must never trigger a permission sheet.
+        let setup = !self.capture
+            && self.config.previews
+            && !c.app.hidden
+            && body.h >= 56.
+            && !c
+                .window
+                .as_ref()
+                .is_some_and(|w| w.minimized || self.images.contains_key(&w.id));
+        let hint =
+            !setup && over && !self.demo && !can_close && c.window.is_some() && body.h >= 95.;
         if let Some(win) = &c.window
             && let Some(img) = self.images.get(&win.id)
         {
-            let scale = (body.w / win.frame.w).min(body.h / win.frame.h);
-            s.image(
-                body.center(win.frame.w * scale, win.frame.h * scale),
-                img.clone(),
-            );
+            s.image(preview::fit(win.frame, body), img.clone());
         } else {
-            s.image(
-                body.at((body.w - 68.) / 2., (body.h - 96.) / 2., 68., 68.),
-                self.icon(&c.app.path),
-            );
+            s.fill(body, t.bg);
             let label = if c.window.as_ref().is_some_and(|w| w.minimized) {
                 "最小化中"
+            } else if c.app.hidden {
+                "非表示"
+            } else if !self.config.previews {
+                "プレビューはオフ"
             } else if !self.capture {
                 "画面収録はオフ"
+            } else if c.window.is_none() {
+                "ウィンドウなし"
+            } else if c.window.as_ref().is_some_and(|w| self.awaiting_image(w.id)) {
+                "読み込み中"
             } else {
-                &c.app.name
+                "画像を取得できません"
             };
+            let footer = if setup {
+                25.
+            } else if hint {
+                22.
+            } else {
+                0.
+            };
+            let area = body.at(0., 0., body.w, body.h - footer);
+            let size = (area.h - 32.).min(area.w - 8.).clamp(0., 68.);
+            let content = area.center(area.w, size + 26.);
+            if size > 0. {
+                s.image(
+                    content.at((content.w - size) / 2., 0., size, size),
+                    self.icon(&c.app.path),
+                );
+            }
             s.center(
-                body.at(6., (body.h + 50.) / 2., body.w - 12., 26.),
+                content.at(3., size, content.w - 6., 26.),
                 label,
                 t.hint,
-                12.,
+                if content.w < 130. { 10. } else { 12. },
             );
         }
-        if over && !self.demo && !can_close && c.window.is_some() && body.h >= 95. {
+        if setup {
+            let link = body.at(0., body.h - 25., body.w, 25.);
+            let hot = self.hit(Hit::PreviewSetup(index), link);
+            s.fill(link, if hot { t.accent } else { t.active });
+            let ink = if hot {
+                WHITE
+            } else if self.config.light {
+                t.accent
+            } else {
+                0x82dcff
+            };
+            s.center(link, "許可の設定へ　›", ink, 11.);
+        } else if hint {
             let strip = body.at(0., body.h - 22., body.w, 22.);
             s.fill(strip, t.bg);
             s.center(strip, "アプリ単位で切り替え", t.hint, 11.);
@@ -795,12 +851,7 @@ impl Bar {
                 self.config.previews,
                 Hit::Toggle(OptionKey::Previews),
             ),
-            (
-                "ネットワーク",
-                self.network.glyph(),
-                false,
-                Hit::Url(menu::NET_URL),
-            ),
+            ("コントロール", "settings", false, Hit::Panel(Fly::Control)),
             (
                 "すべての設定",
                 "settings",
@@ -827,7 +878,7 @@ impl Bar {
                 self.config.locked,
                 Hit::Toggle(OptionKey::Lock),
             ),
-            ("サウンド", "sound", false, Hit::Url(menu::SOUND_URL)),
+            ("サウンド", "sound", false, Hit::Panel(Fly::Sound)),
             ("ガイド", "document", false, Hit::Help),
             ("終了", "power", false, Hit::Quit),
         ];
@@ -851,63 +902,6 @@ impl Bar {
             let fg = if on { WHITE } else { t.fg };
             s.glyph(glyph, b.at(8., 8., 17., 17.), fg);
             s.text(b.at(6., 36., b.w - 10., 25.), label, fg, 12.);
-        }
-    }
-    fn sound_scene(&mut self, s: &mut Scene, t: &Theme, w: f64) {
-        s.background(
-            r(0., 0., w, 100.),
-            if self.config.light {
-                0xf4f4f4
-            } else {
-                0x282828
-            },
-            0.77,
-        );
-        let head = r(5., 4., w - 10., 42.);
-        if self.hit(Hit::Outputs, head) {
-            s.fill(head, t.hover);
-        }
-        let label = self
-            .current_output
-            .as_ref()
-            .map_or("再生デバイスを選択", |(_, name)| name.as_str());
-        s.text(head.at(8., 0., w - 55., 42.), label, t.fg, 15.);
-        s.glyph("tray", head.at(w - 42., 14., 15., 15.), t.fg);
-        if let Some((value, _)) = self.sound {
-            let b = r(11., 50., 48., 46.);
-            if self.hit(Hit::Mute, b) {
-                s.fill(b, t.hover)
-            }
-            s.glyph(self.sound_glyph(), b.center(24., 24.), t.fg);
-            let track = r(65., 51., w - 128., 44.);
-            let hot = self.hit(Hit::Volume, track);
-            let px = (track.w * value as f64).round();
-            s.fill(
-                track.at(0., 21., track.w, 2.),
-                if self.config.light {
-                    0x909090
-                } else {
-                    0x878787
-                },
-            );
-            s.fill(track.at(0., 21., px, 2.), t.accent);
-            s.pill(
-                track.at(px - 4., 10., 8., 24.),
-                if hot { t.accent } else { t.fg },
-            );
-            s.center(
-                r(w - 58., 50., 50., 46.),
-                format!("{:.0}", value * 100.),
-                t.fg,
-                23.,
-            );
-        } else {
-            s.text(
-                r(13., 50., w - 26., 46.),
-                "音量は出力機器で調節してください",
-                t.hint,
-                13.,
-            );
         }
     }
 }

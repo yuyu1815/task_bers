@@ -239,6 +239,9 @@ impl Preferences {
                     Row::open(Page::Extras),
                     Row::section("マルチ ディスプレイ"),
                     Row::choice("タスク バーを表示するディスプレイ", displays),
+                    Row::section("最大化したウィンドウ"),
+                    Row::switch("窓と重なるときだけバーを隠す", c.hide_maximized, Maximized),
+                    Row::text("画面の端にマウスを合わせるとバーが戻ります。"),
                     Row::switch("最大化した窓をバー内に収める", c.fit_windows, Fit)
                         .disabled(!b.ax && !c.fit_windows),
                 ];
@@ -265,6 +268,8 @@ impl Preferences {
                 Row::link("Mac のシステム設定を開く", Hit::Url(menu::SYSTEM_URL)),
             ],
             Page::Start => vec![
+                Row::link("スタートのタイルを編集する", Hit::EditTiles),
+                Row::text("見出しを押すとグループ名を変更できます。"),
                 Row::switch("最近追加されたアプリを表示する", c.show_added, Added),
                 search(),
                 Row::text("縦配置、複数段、小さいボタンのときは検索アイコンになります。"),
@@ -429,9 +434,10 @@ impl Preferences {
                 Source::Network => 2,
                 Source::Power => 3,
                 Source::Language => 4,
-                Source::Actions => 5,
-                Source::TenBar => 6,
-                _ => 7,
+                Source::Control => 5,
+                Source::Actions => 6,
+                Source::TenBar => 7,
+                _ => 8,
             });
         }
         for (i, entry) in entries {

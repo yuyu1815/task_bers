@@ -175,10 +175,14 @@ impl Bar {
         let Some(entry) = self.config.tray.get(i).cloned() else {
             return;
         };
+        match entry.source {
+            Source::Power => return self.switch(Fly::Battery, Item::Extra(i)),
+            Source::Control => return self.switch(Fly::Control, Item::Extra(i)),
+            _ => {}
+        }
         self.dismiss();
         match entry.source {
             Source::TenBar => self.show_preferences(Page::Taskbar),
-            Source::Power => self.action(Hit::Url(crate::menu::BATTERY_URL), false),
             Source::Bluetooth => self.action(Hit::Url(crate::menu::BT_URL), false),
             Source::App(path) => self.action(Hit::Launch(path), false),
             src @ Source::Extra { .. } => self.open_extra(src, menu),

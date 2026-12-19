@@ -89,6 +89,8 @@ pub struct Config {
     pub tray: Vec<crate::tray::Entry>,
     pub tray_all: bool,
     pub tiles: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tile_titles: Vec<String>,
     pub edge: Edge,
     pub display: u32,
     pub search: Search,
@@ -99,6 +101,7 @@ pub struct Config {
     pub start_groups: u8,
     pub auto_hide: bool,
     pub hide_fullscreen: bool,
+    pub hide_maximized: bool,
     pub fit_windows: bool,
     pub show_view: bool,
     pub show_added: bool,
@@ -141,6 +144,7 @@ impl Default for Config {
             tray: crate::tray::defaults(),
             tray_all: false,
             tiles,
+            tile_titles: vec![],
             edge: Edge::Bottom,
             display: 0,
             search: Search::Box,
@@ -151,6 +155,7 @@ impl Default for Config {
             start_groups: 1,
             auto_hide: false,
             hide_fullscreen: true,
+            hide_maximized: true,
             fit_windows: false,
             show_view: true,
             show_added: true,
@@ -171,6 +176,34 @@ impl Default for Config {
     }
 }
 impl Config {
+    pub fn tile_title(&self, group: usize) -> &str {
+        self.tile_titles
+            .get(group)
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(match group {
+                0 => "仕事効率化",
+                1 => "探る",
+                _ => "その他",
+            })
+    }
+    pub fn rename_tiles(&mut self, group: usize, name: &str) {
+        if group >= self.tiles.len().div_ceil(6) {
+            return;
+        }
+        if self.tile_titles.len() <= group {
+            self.tile_titles.resize(group + 1, String::new());
+        }
+        self.tile_titles[group] = name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(32)
+            .collect();
+        while self.tile_titles.last().is_some_and(String::is_empty) {
+            self.tile_titles.pop();
+        }
+    }
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut c: Self = serde_json::from_slice(&fs::read(path)?)?;
         for list in [&mut c.pins, &mut c.tiles] {
@@ -199,6 +232,21 @@ impl Config {
         self.pins.retain(|p| *p != path);
         self.pins.insert(index.min(self.pins.len()), path);
     }
+}
+
+#[test]
+fn tile_titles_round_trip_and_empty_input_restores_the_default() {
+    let mut c: Config = serde_json::from_str("{}").unwrap();
+    c.tiles = (0..9).map(|i| format!("/{i}.app")).collect();
+    assert_eq!(c.tile_title(0), "仕事効率化");
+    c.rename_tiles(1, "  よく使う\n道具  ");
+    c.rename_tiles(usize::MAX, "無効なグループ");
+    let mut saved: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert_eq!(saved.tile_title(0), "仕事効率化");
+    assert_eq!(saved.tile_title(1), "よく使う道具");
+    saved.rename_tiles(1, " ");
+    assert_eq!(saved.tile_title(1), "探る");
+    assert!(saved.tile_titles.is_empty());
 }
 
 pub fn toggle(list: &mut Vec<String>, path: &str) {

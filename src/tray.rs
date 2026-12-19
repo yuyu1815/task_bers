@@ -14,6 +14,7 @@ pub enum Source {
     Language,
     Clock,
     Actions,
+    Control,
     Bluetooth,
     Power,
     TenBar,
@@ -44,6 +45,7 @@ impl Source {
             Self::Language => "入力インジケーター",
             Self::Clock => "時計",
             Self::Actions => "アクション センター",
+            Self::Control => "コントロール センター",
             Self::Bluetooth => "Bluetooth 設定",
             Self::Power => "電源",
             Self::TenBar => "TenBar 設定",
@@ -62,6 +64,7 @@ impl Source {
             Self::Language => "keyboard",
             Self::Clock => "clock",
             Self::Actions => "actions",
+            Self::Control => "settings",
             Self::Bluetooth => "bluetooth",
             Self::Power => "battery",
             Self::TenBar => "settings",
@@ -137,13 +140,15 @@ impl Entry {
 
 pub fn defaults() -> Vec<Entry> {
     use Source::*;
-    [TenBar, Bluetooth, Network, Sound, Language, Clock, Actions]
-        .into_iter()
-        .map(|s| {
-            let visible = !matches!(s, TenBar | Bluetooth);
-            Entry::new(s, visible)
-        })
-        .collect()
+    [
+        TenBar, Bluetooth, Network, Sound, Language, Control, Clock, Actions,
+    ]
+    .into_iter()
+    .map(|s| {
+        let visible = !matches!(s, TenBar | Bluetooth);
+        Entry::new(s, visible)
+    })
+    .collect()
 }
 
 /// Detect the presence of an internal battery at launch. A saved switch
@@ -162,6 +167,15 @@ pub fn power(entries: &mut Vec<Entry>, present: bool) {
 
 pub fn normalize(entries: &mut Vec<Entry>) {
     let mut cleaned: Vec<Entry> = Vec::new();
+    // Keep the saved order and visibility choices in older files. The
+    // new gear belongs next to the clock until the user moves it.
+    if !entries.iter().any(|e| e.source == Source::Control)
+        && let Some(clock) = entries
+            .iter()
+            .position(|e| e.source == Source::Clock && e.visible && e.enabled)
+    {
+        entries.insert(clock, Entry::new(Source::Control, true));
+    }
     for entry in std::mem::take(entries).into_iter().chain(defaults()) {
         if entry.source.valid() && !cleaned.iter().any(|e| e.source.same(&entry.source)) {
             cleaned.push(entry)
@@ -263,6 +277,23 @@ mod tests {
         normalize(&mut list);
         assert_eq!(list.len(), defaults().len());
         assert!(!list[0].visible);
+    }
+    #[test]
+    fn control_center_is_migrated_once_and_respects_later_customization() {
+        let mut old = defaults();
+        old.retain(|e| e.source != Source::Control);
+        normalize(&mut old);
+        assert_eq!(old, defaults());
+        let at = old
+            .iter()
+            .position(|e| e.source == Source::Control)
+            .unwrap();
+        old[at].visible = false;
+        old[at].enabled = false;
+        old.swap(at, 0);
+        let saved = old.clone();
+        normalize(&mut old);
+        assert_eq!(old, saved);
     }
     #[test]
     fn moving_shortcuts_preserves_pins_and_does_not_duplicate_entries() {

@@ -91,6 +91,7 @@ pub struct Menu {
     pub(super) rows: Vec<Row>,
     pub(super) app_icon: Option<Id>,
     pub(super) point: Option<(f64, f64)>,
+    pub(super) start: Option<StartPosition>,
     child: Option<Panel>,
     parent: Option<usize>,
     selected: Option<usize>,
@@ -98,7 +99,16 @@ pub struct Menu {
     dwell: Option<(usize, Instant)>,
     keyboard_at: Option<(f64, f64)>,
 }
+pub(super) struct StartPosition {
+    pub(super) offset: usize,
+    pub(super) tiles: usize,
+    pub(super) editing: bool,
+}
 impl Menu {
+    #[cfg(debug_assertions)]
+    pub(crate) fn test_row(&self, tag: usize) -> usize {
+        self.rows.iter().position(|r| r.tag == tag).unwrap()
+    }
     #[cfg(debug_assertions)]
     pub(crate) fn snapshot_child(&self, file: &str) {
         assert!(self.parent.is_some());
@@ -111,9 +121,15 @@ impl Menu {
         self.dwell = None;
         self.app_icon = None;
         self.point = None;
+        self.start = None;
     }
     pub fn has_focus(&self) -> bool {
         self.parent.is_some() && self.child.as_ref().is_some_and(Panel::key)
+    }
+    pub fn tracking(&self, x: f64, y: f64) -> bool {
+        self.parent.is_some()
+            && (self.child_down.is_some()
+                || self.child.as_ref().is_some_and(|p| p.frame.contains(x, y)))
     }
     pub fn size(&self, max: f64) -> (f64, f64) {
         (MENU_WIDTH, height(&self.rows).min(max))
@@ -278,9 +294,11 @@ impl Bar {
         let hit = self.menu.child_at(x, y);
         match kind {
             Pointer::Down => self.menu.child_down = hit,
-            Pointer::Up if hit.is_some() && hit == self.menu.child_down.take() => {
-                self.menu.selected = hit;
-                self.choose_child();
+            Pointer::Up => {
+                if self.menu.child_down.take() == hit && hit.is_some() {
+                    self.menu.selected = hit;
+                    self.choose_child();
+                }
             }
             Pointer::Wheel(d) => self.menu_key(if d > 0. { 126 } else { 125 }),
             _ => {}
@@ -297,8 +315,25 @@ impl Bar {
         if let Some(cmd) = self.menu_commands.get(tag).cloned()
             && !matches!(cmd, Command::None)
         {
-            self.dismiss();
+            if matches!(cmd, Command::Pin(..)) {
+                self.return_to_start();
+            } else {
+                self.dismiss();
+            }
             self.command(cmd)
+        }
+    }
+    fn return_to_start(&mut self) {
+        let origin = self.menu.start.take();
+        self.dismiss();
+        if let Some(origin) = origin {
+            self.start();
+            self.offset = origin
+                .offset
+                .min(self.launcher.index.len().saturating_sub(self.rows()));
+            self.launcher.tile_offset = origin.tiles;
+            self.launcher.edit_tiles = origin.editing;
+            self.draw_popup();
         }
     }
     pub fn menu_click(&mut self, index: usize) {
@@ -338,7 +373,7 @@ impl Bar {
             None
         };
         match code {
-            53 => self.dismiss(),
+            53 => self.return_to_start(),
             36 | 76 | 49 | 124 => {
                 if let Some(i) = current {
                     if !self.menu.rows[i].sub.is_empty() {

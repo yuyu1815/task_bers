@@ -241,6 +241,67 @@ impl Scene {
                 line(&[(10., 4.), (10., 10.), (14., 12.)]);
                 self.0.push(Paint::Circle(a.inset(1.), c, 1.25));
             }
+            "moon" => {
+                line(&[
+                    (8., 1.),
+                    (5., 3.),
+                    (2., 6.),
+                    (1., 11.),
+                    (3., 16.),
+                    (8., 19.),
+                    (13., 19.),
+                    (17., 16.),
+                    (19., 12.),
+                    (15., 13.),
+                    (10., 12.),
+                    (7., 9.),
+                    (6., 5.),
+                    (8., 1.),
+                ]);
+            }
+            "restart" => {
+                let arc: Vec<_> = (0..=26)
+                    .map(|i| {
+                        let angle = 0.12 + 5.40 * i as f64 / 26.;
+                        (10. + 8. * angle.cos(), 10. + 8. * angle.sin())
+                    })
+                    .collect();
+                line(&arc);
+                line(&[(10., 5.), (16., 5.), (16., 0.)]);
+            }
+            "accessibility" => {
+                line(&[(1., 6.), (10., 8.), (19., 6.)]);
+                line(&[(10., 8.), (10., 12.), (5., 19.)]);
+                line(&[(10., 12.), (15., 19.)]);
+                self.0.push(Paint::Circle(
+                    a.at(a.w * 0.39, 0., a.w * 0.22, a.h * 0.22),
+                    c,
+                    1.2,
+                ));
+            }
+            "captions" => {
+                line(&[(1., 3.), (19., 3.), (19., 17.), (1., 17.), (1., 3.)]);
+                for x in [4., 11.] {
+                    line(&[(x, 11.), (x + 5., 11.)]);
+                }
+                line(&[(4., 14.), (16., 14.)]);
+            }
+            "leaf" => {
+                line(&[
+                    (5., 15.),
+                    (3., 12.),
+                    (3., 8.),
+                    (6., 5.),
+                    (11., 4.),
+                    (18., 1.),
+                    (18., 8.),
+                    (16., 13.),
+                    (12., 16.),
+                    (8., 16.),
+                    (5., 15.),
+                ]);
+                line(&[(1., 19.), (13., 8.)]);
+            }
             "lock" => {
                 line(&[(2., 9.), (18., 9.), (18., 19.), (2., 19.), (2., 8.5)]);
                 line(&[
@@ -283,6 +344,17 @@ impl Scene {
             "add" => {
                 line(&[(10., 2.), (10., 18.)]);
                 line(&[(2., 10.), (18., 10.)]);
+            }
+            "pencil" => {
+                line(&[
+                    (1., 19.),
+                    (2., 14.),
+                    (15., 1.),
+                    (19., 5.),
+                    (6., 18.),
+                    (1., 19.),
+                ]);
+                line(&[(12., 4.), (16., 8.)]);
             }
             "arrowup" => {
                 line(&[(3., 10.), (10., 3.), (17., 10.)]);
@@ -416,6 +488,16 @@ impl Scene {
                 line(&[(10., 15.), (10., 18.)]);
                 line(&[(6., 18.), (14., 18.)]);
             }
+            "wired" => {
+                // Keep the Ethernet plug distinct from the desktop glyph.
+                line(&[(8., 14.), (19., 14.), (19., 2.), (4., 2.), (4., 4.)]);
+                line(&[(12., 14.), (12., 18.)]);
+                line(&[(7., 18.), (17., 18.)]);
+                line(&[(1., 6.), (7., 6.), (7., 11.), (1., 11.), (1., 5.5)]);
+                line(&[(4., 11.), (4., 18.)]);
+                line(&[(3., 6.), (3., 8.)]);
+                line(&[(5., 6.), (5., 8.)]);
+            }
             "bluetooth" => line(&[
                 (4., 5.),
                 (15., 15.),
@@ -434,21 +516,16 @@ impl Scene {
                     .collect();
                 line(&pts)
             }
-            "wifi" => {
-                for radius in [5., 10., 15.] {
-                    let points: Vec<_> = (0..=18)
-                        .map(|i| {
-                            let v = -0.74 + i as f64 * 1.48 / 18.;
-                            (10. + radius * v.sin(), 18. - radius * v.cos())
-                        })
-                        .collect();
-                    line(&points);
-                }
-                self.0.push(Paint::Circle(
-                    a.at(a.w * 0.43, a.h * 0.82, a.w * 0.14, a.h * 0.14),
-                    c,
-                    0.,
-                ));
+            "wifi" => self.wifi_signal(a, 3, c, c),
+            "wifi-refresh" => {
+                line(&[(18., 2.), (18., 8.), (12., 8.)]);
+                let arc: Vec<_> = (0..=32)
+                    .map(|i| {
+                        let theta = -0.35 - i as f64 * 5.6 / 32.;
+                        (10. + 8. * theta.cos(), 10. + 8. * theta.sin())
+                    })
+                    .collect();
+                line(&arc);
             }
             "offline" => {
                 line(&[(3., 6.), (17., 6.)]);
@@ -515,6 +592,18 @@ impl Scene {
             }
             _ => {}
         }
+    }
+    pub fn wifi_signal(&mut self, a: Rect, bars: usize, fg: Color, dim: Color) {
+        for (i, radius) in [5., 10., 15.].into_iter().enumerate() {
+            let points: Vec<_> = (0..=18)
+                .map(|j| {
+                    let v = -0.74 + j as f64 * 1.48 / 18.;
+                    (10. + radius * v.sin(), 18. - radius * v.cos())
+                })
+                .collect();
+            self.path(a, &points, if i < bars { fg } else { dim }, 1.35);
+        }
+        self.dot(a.at(a.w * 0.43, a.h * 0.82, a.w * 0.14, a.h * 0.14), fg);
     }
     pub fn draw(&self, translucent: bool) {
         unsafe {

@@ -16,10 +16,10 @@
 
 | 0.2.0 | 0.3.0 |
 |---|---|
-| ![旧版の右端](before/right.png) | ![新版の右端](../right.png) |
+| ![旧版の右端](before/right.png) | ![新版の右端](v0.3.0/right.png) |
 | ![旧版では固定リンクが6個](before/tray.png) | ![初期状態は設定とBluetooth](../tray.png)　![追加したメールの右クリックメニュー](../tray-menu.png) |
 
-![アプリの追加と移動を示す3段階の操作](../tray-flow.png)
+![アプリの追加と移動を示す3段階の操作](v0.3.0/tray-flow.png)
 
 [Windows 10 の通知領域](https://support.microsoft.com/ja-jp/windows/experience/personalization/customize-the-taskbar-in-windows)に合わせ、∧ とバーの間をドラッグで往復できるようにしました。**アプリを開くボタン**と**上部のメニューを呼ぶボタン**を区別しています。
 
@@ -29,7 +29,7 @@
 | Mac 上部の項目を操作 | 設定 → 通知領域 → Mac のメニューバーから追加 → 項目を調べる | TenBar のアクセシビリティが必要。[上部の項目](https://developer.apple.com/documentation/applicationservices/kaxextrasmenubarattribute)と[操作](https://developer.apple.com/documentation/applicationservices/1462053-axuielementcopyactionnames?language=objc)が公開され、対象を一意に判別できたときだけ利用 |
 | どちらのボタンも並べ替える | ∧ と時計の横をドラッグ、または設定の ↑ ↓ | 幅が足りない分は一時的に ∧ へ |
 
-![上部メニュー連携の操作見本。許可前のリンク、テスト項目をオンにした画面、時計の横に出たボタン](../menu-flow.png)
+![上部メニュー連携の操作見本。許可前のリンク、テスト項目をオンにした画面、時計の横に出たボタン](v0.3.0/menu-flow.png)
 
 提供元のアイコン・メニュー自体は Mac 上部に残ります。TenBar 側は提供元アプリのアイコンです。上部でメニューが開く場合があります。識別子が安定しない単独の項目は、再起動時に選び直します。位置や変化するタイトルを手がかりに別の項目を押すことはありません。
 
@@ -37,11 +37,11 @@
 
 ![タスクバーの余白 → 設定 → 通知領域](../settings-flow.png)
 
-| [設定ホーム](../settings-home.png) | [タスク バー](../preferences.png) |
+| [設定ホーム](../settings-home.png) | [タスク バー](v0.3.0/preferences.png) |
 |---|---|
-| [![設定の7項目](../settings-home.png)](../settings-home.png) | [![位置・サイズ・自動非表示](../preferences.png)](../preferences.png) |
-| [アイコンの置き場所](../icons.png) | [機能のオン・オフ](../systems.png) |
-| [![個別の表示切り替えと並べ替え](../icons.png)](../icons.png) | [![機能ごとに無効化](../systems.png)](../systems.png) |
+| [![設定の7項目](../settings-home.png)](../settings-home.png) | [![位置・サイズ・自動非表示](v0.3.0/preferences.png)](v0.3.0/preferences.png) |
+| [アイコンの置き場所](v0.3.0/icons.png) | [機能のオン・オフ](v0.3.0/systems.png) |
+| [![個別の表示切り替えと並べ替え](v0.3.0/icons.png)](v0.3.0/icons.png) | [![機能ごとに無効化](v0.3.0/systems.png)](v0.3.0/systems.png) |
 
 [日本語版のタスクバー設定](https://hamachan.info/win10/win/tuti.html)と、[表示場所](https://dynabook.com/assistpc/faq/pcdata2/018085.htm)、[機能のオン・オフ](https://dynabook.com/assistpc/faq/pcdata2/018084.htm)の写真を照合しました。左列を320 pt、通常ページの見出しを左から344 pt、スイッチを44 × 20 ptにしました。子ページでは左列をしまいます。
 
@@ -53,7 +53,7 @@
 
 **0.3.0**
 
-![変更後のバー](../bar.png)
+![変更後のバー](v0.3.0/bar.png)
 
 | 横位置または間隔 | Windows 10 の公開例 | 0.2.0 | 0.3.0 |
 |---|---:|---:|---:|
@@ -68,7 +68,7 @@
 
 | 0.2.0 | 0.3.0 | 出力先を選ぶ |
 |---|---|---|
-| ![サウンド設定へのリンク](before/sound.png) | ![再生機器名とスライダー](../sound.png) | ![出力先にチェックが付いた見本](../outputs.png) |
+| ![サウンド設定へのリンク](before/sound.png) | ![再生機器名とスライダー](v0.3.0/sound.png) | ![出力先にチェックが付いた見本](../outputs.png) |
 
 ## 確認できた範囲
 

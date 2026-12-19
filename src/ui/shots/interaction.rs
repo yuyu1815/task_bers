@@ -1,5 +1,5 @@
 use super::*;
-fn in_bounds(bar: &Bar) {
+pub(super) fn in_bounds(bar: &Bar) {
     let f = bar.pop.frame;
     for (hit, a) in &bar.hits {
         assert!(
@@ -22,6 +22,9 @@ pub(super) fn run(time: Date) {
             (Fly::Actions, Item::Actions),
             (Fly::Search, Item::Search),
             (Fly::Sound, Item::Sound),
+            (Fly::Network, Item::Network),
+            (Fly::Control, Item::Clock),
+            (Fly::Battery, Item::Clock),
         ] {
             b.open(fly, anchor, false);
             in_bounds(&b);

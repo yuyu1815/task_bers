@@ -1,8 +1,10 @@
+mod brightness;
 mod keys;
 mod mac;
 mod menu;
 mod paint;
 mod panel;
+mod power;
 mod preferences;
 mod render;
 mod sound;
@@ -88,6 +90,18 @@ fn main() {
             return;
         }
         #[cfg(debug_assertions)]
+        if option.as_deref() == Some("--check-controls") {
+            println!(
+                "battery={:?} brightness={} volume={} mute={} mixer={:?}",
+                status::Battery::read().map(|v| v.is_some()),
+                brightness::Level::sample(0).is_some(),
+                sound::read().is_some(),
+                sound::device().is_some_and(sound::can_mute),
+                sound::Mixer::default().snapshot().map(|v| v.len())
+            );
+            return;
+        }
+        #[cfg(debug_assertions)]
         if option.as_deref() == Some("--diagnose") {
             println!(
                 "screens={:?} apps={} catalog={} accessibility={} capture={} login={} volume={:?}",
@@ -125,7 +139,7 @@ fn main() {
         let path = home();
         fs::create_dir_all(&path).expect("TenBar settings directory");
         let lock = fs::File::create(path.join("instance.lock")).expect("TenBar lock");
-        if lock.try_lock().is_err() {
+        if !power::acquire(&lock, option.as_deref() == Some("--relaunch")) {
             return;
         }
         let _network = status::Monitor::start();
