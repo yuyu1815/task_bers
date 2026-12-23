@@ -7,6 +7,12 @@ app="$stage/TenBar.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp bundle/Info.plist "$app/Contents/"
 cp target/release/tenbar "$app/Contents/MacOS/TenBar"
+# A strong reference prevents even the main bar from starting on macOS 14.0/14.1.
+symbols=$(/usr/bin/nm -u "$app/Contents/MacOS/TenBar")
+if grep -Eq 'AudioHardware(Create|Destroy)ProcessTap|CATapDescription' <<<"$symbols"; then
+    echo "TenBar must resolve the macOS 14.2 tap API at runtime." >&2
+    exit 1
+fi
 plutil -lint "$app/Contents/Info.plist"
 if [[ ! -f target/TenBar.icns || bundle/TenBar.svg -nt target/TenBar.icns ]]; then
     icons="$stage/TenBar.iconset"
@@ -19,6 +25,7 @@ if [[ ! -f target/TenBar.icns || bundle/TenBar.svg -nt target/TenBar.icns ]]; th
     iconutil -c icns "$icons" -o target/TenBar.icns
 fi
 cp target/TenBar.icns "$app/Contents/Resources/"
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 guide="$app/Contents/Resources/guide"
 mkdir -p "$guide"
 # Ship only the pictures used by the offline guide. Keep README artwork,

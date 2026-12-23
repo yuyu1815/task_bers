@@ -297,7 +297,7 @@ impl Preferences {
                         Kind::Link(Operation::ApplyUpdate),
                     ));
                     rows.push(Row::text(
-                        "手動で更新すると、アプリごとの音量調節と消音が解除されます。",
+                        "更新中は元の音量に戻り、再起動後に保存した音量と消音を戻します。",
                     ));
                 }
                 rows.extend([

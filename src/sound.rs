@@ -1,9 +1,18 @@
 //! The output picker and master volume never start audio I/O. Optional,
-//! temporary per-app attenuation is isolated in mixer and tap.
+//! per-app routes and permission checks stay on the mixer's HAL worker.
+mod apps;
+mod hal;
 mod mixer;
-mod tap;
-pub use mixer::{Level, Mixer, Source, State};
+mod probe;
+mod render;
+mod route;
+pub use apps::Source;
+#[cfg(debug_assertions)]
+pub(crate) use hal::{FAILED, UNSUPPORTED};
+pub use mixer::Mixer;
+pub use probe::{Permission, check_mixer};
 use std::ffi::c_void;
+pub use tenbar::model::AppVolume as Level;
 #[repr(C)]
 struct Address {
     selector: u32,
@@ -154,7 +163,7 @@ impl Output {
         }
         let uid = text(id, b"uid ")?;
         // Private playback paths must never appear in the output picker.
-        if uid.starts_with(tap::UID_PREFIX) {
+        if uid.starts_with(hal::UID_PREFIX) {
             return None;
         }
         Some(Self {

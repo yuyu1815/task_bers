@@ -35,7 +35,7 @@ enum Event {
     Submenu(f64, f64, Pointer),
     Text,
     Tick,
-    Workspace,
+    Workspace { woke: bool },
     Screens,
     DropApp(String),
     Outside,
@@ -72,6 +72,16 @@ fn main() {
         let _: bool = msg_send![&*app,setActivationPolicy:1isize];
         let _: () = msg_send![&*app, finishLaunching];
         let option = std::env::args().nth(1);
+        if option.as_deref() == Some("--check-mixer") {
+            match sound::check_mixer() {
+                Ok(report) => print!("{report}"),
+                Err(reason) => {
+                    eprintln!("Mixer check: {reason}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         if option.as_deref() == Some("--permissions") {
             // Preflight only. No event tap, AX enumeration, screen content,
             // new permission requests, or changes to the running instance.
@@ -99,7 +109,7 @@ fn main() {
                 brightness::Level::sample(0).is_some(),
                 sound::read().is_some(),
                 sound::device().is_some_and(sound::can_mute),
-                sound::Mixer::default().snapshot().map(|v| v.len())
+                sound::Mixer::candidate_count()
             );
             return;
         }

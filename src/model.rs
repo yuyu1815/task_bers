@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs, io,
+    path::Path,
+};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default, Copy)]
 pub enum Edge {
@@ -82,10 +86,50 @@ impl Shortcut {
         }
     }
 }
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppVolume {
+    pub value: u8,
+    pub muted: bool,
+}
+impl AppVolume {
+    pub fn new(value: u8) -> Self {
+        Self {
+            value: value.min(100),
+            muted: false,
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        Self {
+            muted: !self.muted,
+            ..self
+        }
+    }
+
+    pub fn adjusted(self) -> bool {
+        self.muted || self.value < 100
+    }
+
+    pub fn gain(self) -> f32 {
+        if self.muted {
+            return 0.;
+        }
+        let fraction = f32::from(self.value.min(100)) / 100.;
+        fraction * fraction
+    }
+}
+impl Default for AppVolume {
+    fn default() -> Self {
+        Self::new(100)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
     pub auto_update: bool,
+    pub app_volumes: BTreeMap<String, AppVolume>,
+    pub mixer_verified: bool,
     pub pins: Vec<String>,
     pub tray: Vec<crate::tray::Entry>,
     pub tray_all: bool,
@@ -144,6 +188,8 @@ impl Default for Config {
         );
         Self {
             auto_update: true,
+            app_volumes: BTreeMap::new(),
+            mixer_verified: false,
             pins,
             tray: crate::tray::defaults(),
             tray_all: false,
@@ -211,6 +257,10 @@ impl Config {
     }
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut c: Self = serde_json::from_slice(&fs::read(path)?)?;
+        c.app_volumes.retain(|key, level| {
+            level.value = level.value.min(100);
+            !key.is_empty() && level.adjusted()
+        });
         for list in [&mut c.pins, &mut c.tiles] {
             let mut seen = HashSet::new();
             list.retain(|x| {
@@ -237,6 +287,36 @@ impl Config {
         self.pins.retain(|p| *p != path);
         self.pins.insert(index.min(self.pins.len()), path);
     }
+}
+
+#[test]
+fn mixer_settings_are_optional_and_keep_the_level_when_muted() {
+    let dir = std::env::temp_dir().join(format!("tenbar-mixer-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("settings.json");
+    fs::write(&file, br#"{"seconds":true,"auto_update":false}"#).unwrap();
+    let mut c = Config::load(&file).unwrap();
+    assert!(c.app_volumes.is_empty() && !c.mixer_verified);
+    assert!(c.seconds && !c.auto_update);
+    assert_eq!(AppVolume::new(255).gain(), 1.);
+    assert_eq!(AppVolume::new(0).gain(), 0.);
+    let half = AppVolume::new(50);
+    assert_eq!(half.gain(), 0.25);
+    c.app_volumes
+        .insert("com.apple.Music".into(), half.toggled());
+    c.app_volumes
+        .insert("exe:/usr/bin/afplay".into(), AppVolume::new(17));
+    c.mixer_verified = true;
+    c.save(&file).unwrap();
+    let saved = Config::load(&file).unwrap();
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(dir).unwrap();
+    assert_eq!(saved, c);
+    let music = saved.app_volumes["com.apple.Music"];
+    assert_eq!(music.gain(), 0.);
+    assert_eq!(music.toggled(), half);
+    assert!(AppVolume::default().toggled().adjusted());
+    assert!(!AppVolume::default().adjusted());
 }
 
 #[test]

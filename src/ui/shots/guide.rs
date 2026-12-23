@@ -152,7 +152,7 @@ pub(super) fn render(bar: &mut Bar) {
     }
     s.image(r(28., 143., 360., 504.), shot("network"));
     s.detail(416., 143., r(0., 86., 360., 50.), shot("mixer-start"));
-    s.border(r(677., 149., 88., 38.), GOLD, 2.);
+    s.border(r(469., 162., 257., 29.), GOLD, 2.);
     s.glyph("down", r(584., 199., 24., 24.), BLUE);
     s.image(r(416., 229., 360., 324.), shot("sound"));
     s.text(

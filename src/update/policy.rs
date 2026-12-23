@@ -117,6 +117,7 @@ pub struct Activity {
     pub settings: bool,
     pub keyboard: bool,
     pub pointer: bool,
+    // An adjusted route received nonzero samples within the last ten seconds.
     pub audio_adjusted: bool,
     pub showing_desktop: bool,
     // Don't interrupt a drag outside TenBar, but it isn't a bar interaction.

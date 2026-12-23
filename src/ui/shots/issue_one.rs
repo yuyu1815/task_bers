@@ -158,9 +158,7 @@ pub(super) fn run(time: Date) {
     let mut b = Bar::new(PathBuf::new(), true);
     b.time = time;
     b.screen = r(0., 0., 1200., 800.);
-    b.catalog.retain(|a| {
-        a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
-    });
+    guide_catalog(&mut b);
     b.layout();
     b.pop.check_tile_editor();
     assert!(
@@ -188,7 +186,7 @@ pub(super) fn run(time: Date) {
     short_panels(&mut b);
     search_shortcuts(&mut b);
     println!(
-        "Verified network selection, mixer reset and 19 variable previews on four edges at three resolutions"
+        "Verified network selection, mixer sliders, mute, reset, permission and error panels, and 19 variable previews on four edges at three resolutions"
     );
     println!(
         "Verified tile editing, power menu, covered keyboard access and normal auto-hide on four sides"
@@ -244,12 +242,34 @@ fn panels(b: &mut Bar) {
         assert_eq!(b.mixer.level(&source), Some(sound::Level::new(27)));
         assert_eq!(master, b.sound);
         click(b, Hit::Mixer(Mix::Reset));
-        assert!(b.mixer.level(&source).is_none());
+        assert_eq!(b.mixer.level(&source), Some(sound::Level::default()));
+        assert!(!b.hits.iter().any(|(h, _)| *h == Hit::Mixer(Mix::Reset)));
         if !light {
             b.pop.snapshot("target/shots/mixer-start.png");
         }
-        click(b, Hit::Mixer(Mix::Enable(source.clone())));
-        assert_eq!(b.mixer.level(&source), Some(sound::Level::new(100)));
+        // The very first interaction can be mute, without a per-row check.
+        click(b, Hit::Mixer(Mix::Mute(source.clone())));
+        assert_eq!(
+            b.mixer.level(&source),
+            Some(sound::Level::new(100).toggled())
+        );
+        b.mixer_example(sound::Permission::Blocked);
+        interaction::in_bounds(b);
+        target(
+            b,
+            |h| matches!(h, Hit::Url(url) if url.ends_with("Privacy_ScreenCapture")),
+        );
+        b.pop.snapshot(if light {
+            "target/shots/test-mixer-blocked-compact.png"
+        } else {
+            "target/shots/test-mixer-blocked.png"
+        });
+        click(b, Hit::Mixer(Mix::Recheck));
+        b.pop.snapshot(if light {
+            "target/shots/test-mixer-check-compact.png"
+        } else {
+            "target/shots/test-mixer-check.png"
+        });
         interaction::in_bounds(b);
         b.keyboard(53);
     }
@@ -329,6 +349,14 @@ fn short_panels(b: &mut Bar) {
         interaction::in_bounds(b);
         b.pop
             .snapshot(&format!("target/shots/test-short-{fly:?}.png"));
+        if fly == Fly::Sound {
+            b.mixer_example(sound::Permission::Blocked);
+            interaction::in_bounds(b);
+            b.pop.snapshot("target/shots/test-mixer-blocked-short.png");
+            click(b, Hit::Mixer(mixer::Action::Page(true)));
+            interaction::in_bounds(b);
+            click(b, Hit::Mixer(mixer::Action::Page(false)));
+        }
         if fly == Fly::Network {
             target(b, |t| *t == Hit::Wifi(WiFi::Disconnect(0)));
             click(b, Hit::Wifi(WiFi::Page(1)));
@@ -338,6 +366,26 @@ fn short_panels(b: &mut Bar) {
         }
         b.dismiss();
     }
+    b.config.edge = tenbar::model::Edge::Right;
+    b.config.vertical_width = 76;
+    b.layout();
+    b.quick_panel(Fly::Sound);
+    assert_eq!(b.pop.frame.w, 324.);
+    b.mixer_example(sound::Permission::Blocked);
+    interaction::in_bounds(b);
+    b.pop
+        .snapshot("target/shots/test-mixer-blocked-vertical.png");
+    b.mixer_example(sound::Permission::Allowed);
+    b.mixer_error_example(false);
+    interaction::in_bounds(b);
+    b.pop.snapshot("target/shots/test-mixer-route-error.png");
+    b.mixer_error_example(true);
+    interaction::in_bounds(b);
+    target(b, |t| *t == Hit::Outputs);
+    target(b, |t| *t == Hit::Volume);
+    assert!(!b.hits.iter().any(|(h, _)| matches!(h, Hit::Mixer(_))));
+    b.pop.snapshot("target/shots/test-mixer-unsupported.png");
+    b.dismiss();
 }
 
 fn search_shortcuts(b: &mut Bar) {

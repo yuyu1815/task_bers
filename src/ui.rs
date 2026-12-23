@@ -433,6 +433,9 @@ impl Bar {
         }
     }
     pub fn run(&mut self) {
+        if !self.demo {
+            self.mix.start(&self.config);
+        }
         self.bar
             .material(self.config.light, self.config.transparent);
         if self.timer.is_none() {
@@ -448,7 +451,15 @@ impl Bar {
     pub fn icon(&mut self, path: &str) -> Id {
         self.icons
             .entry(path.into())
-            .or_insert_with(|| mac::icon(path))
+            .or_insert_with(|| {
+                #[cfg(debug_assertions)]
+                if self.demo
+                    && let Some(icon) = shots::system_icon(path)
+                {
+                    return icon;
+                }
+                mac::icon(path)
+            })
             .clone()
     }
     fn regroup(&mut self) {
@@ -549,6 +560,10 @@ impl Bar {
             }
             self.current_output = None;
             self.brightness = None;
+            if self.fly == Fly::Sound {
+                self.finish_mixer();
+                self.mix.panel(false, &[]);
+            }
             self.mixer = Default::default();
             self.wifi = Default::default();
             self.fly = Fly::None;
@@ -1285,8 +1300,9 @@ impl Bar {
             if self.fly == Fly::Sound && (self.refresh_output() || sound_changed) {
                 self.draw_popup()
             }
-            self.poll_mixer();
+            self.mix.panel(self.fly == Fly::Sound, &self.running);
         }
+        self.poll_mixer();
         if self.check_permissions.elapsed().as_secs() >= 3 {
             self.check_permissions = now;
             self.bar
@@ -1807,7 +1823,8 @@ impl Bar {
         }
     }
     pub fn restore_windows(&mut self) {
-        self.mix = Default::default();
+        self.finish_mixer();
+        self.mix.shutdown();
         self.work_area.restore();
         if self.showing_desktop() {
             self.restore_desktop()
@@ -2114,7 +2131,7 @@ impl Bar {
         let activity = Activity {
             flyout: self.fly != Fly::None || self.extra_action.is_some(),
             settings: self.preferences_open(),
-            audio_adjusted: self.mix.adjusting(),
+            audio_adjusted: self.mix.recent_audio(),
             showing_desktop: self.showing_desktop(),
             drag: self.drag.is_some()
                 || self.down.is_some()
@@ -2162,7 +2179,7 @@ impl Bar {
         }
         if !matches!(
             event,
-            Event::Tick | Event::Outside | Event::Workspace | Event::Screens
+            Event::Tick | Event::Outside | Event::Workspace { .. } | Event::Screens
         ) {
             self.updates.touch();
         }
@@ -2172,7 +2189,10 @@ impl Bar {
                     self.pin_drop(path);
                 }
             }
-            Event::Workspace => {
+            Event::Workspace { woke } => {
+                if woke {
+                    self.mix.did_wake();
+                }
                 self.workspace_dirty = true;
                 self.tick()
             }

@@ -149,7 +149,10 @@ define_class!(
         #[unsafe(method(onLeave:))]
         fn leave(&self,_note:&AnyObject){dispatch(Event::Outside)}
         #[unsafe(method(onWorkspace:))]
-        fn workspace_changed(&self,_note:&AnyObject){dispatch(Event::Workspace)}
+        fn workspace_changed(&self,note:&AnyObject){
+            let name: Retained<NSString> = unsafe { msg_send![note, name] };
+            dispatch(Event::Workspace { woke: *name == *ns("NSWorkspaceDidWakeNotification") })
+        }
         #[unsafe(method(onScreens:))]
         fn screens_changed(&self,_note:&AnyObject){dispatch(Event::Screens)}
         #[unsafe(method(onExit:))]

@@ -1,11 +1,20 @@
 use super::*;
 pub(super) fn in_bounds(bar: &Bar) {
     let f = bar.pop.frame;
-    for (hit, a) in &bar.hits {
+    for (i, (hit, a)) in bar.hits.iter().enumerate() {
         assert!(
             a.x >= 0. && a.y >= 0. && a.x + a.w <= f.w + 0.001 && a.y + a.h <= f.h + 0.001,
             "{hit:?} at {a:?}, panel {f:?}"
         );
+        if bar.fly == Fly::Sound {
+            assert!(a.w > 0. && a.h > 0.);
+            for (other, b) in &bar.hits[..i] {
+                assert!(
+                    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+                    "overlapping audio controls: {hit:?} {a:?}, {other:?} {b:?}"
+                );
+            }
+        }
     }
 }
 pub(super) fn run(time: Date) {

@@ -150,7 +150,7 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
         assert_eq!(
             p.rows
                 .iter()
-                .any(|r| r.title.contains("音量調節と消音が解除")),
+                .any(|r| r.title.contains("保存した音量と消音を戻します")),
             matches!(status, Status::Ready(_))
         );
         assert_eq!(

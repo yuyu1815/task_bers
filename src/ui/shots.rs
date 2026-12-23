@@ -7,6 +7,52 @@ mod tray;
 use super::*;
 use crate::paint::{Scene, WHITE};
 
+// The headless guide may have no connection to the workspace icon service.
+// Use the fixture applications' own resources for repeatable, visible buttons.
+pub(super) fn system_icon(path: &str) -> Option<Id> {
+    use objc2::{class, msg_send, rc::Allocated, runtime::AnyObject};
+    use objc2_foundation::{NSBundle, NSString};
+    if !path.starts_with("/System/Applications/") && path != "/Applications/Safari.app" {
+        return None;
+    }
+    let app = NSBundle::bundleWithPath(&mac::ns(path))?;
+    let icon = app
+        .objectForInfoDictionaryKey(&mac::ns("CFBundleIconFile"))?
+        .downcast::<NSString>()
+        .ok()?
+        .to_string();
+    let file = format!(
+        "{path}/Contents/Resources/{}.icns",
+        icon.trim_end_matches(".icns")
+    );
+    unsafe {
+        let raw: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+        msg_send![raw, initWithContentsOfFile:&*mac::ns(&file)]
+    }
+}
+
+// On a headless Mac displayNameAtPath: can return the raw English file
+// name. Keep the Japanese launcher labels in the illustrated quick guide.
+fn guide_catalog(bar: &mut Bar) {
+    use objc2::{class, msg_send};
+    bar.catalog.retain(|a| {
+        a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
+    });
+    for app in &mut bar.catalog {
+        let path = format!("{}/Contents/Resources/InfoPlist.loctable", app.path);
+        let table: Option<Id> = unsafe {
+            msg_send![class!(NSDictionary), dictionaryWithContentsOfFile:&*mac::ns(&path)]
+        };
+        if let Some(ja) = table.and_then(|t| mac::get(&t, "ja"))
+            && let Some(name) =
+                mac::get(&ja, "CFBundleDisplayName").or_else(|| mac::get(&ja, "CFBundleName"))
+        {
+            app.name = mac::string(&name);
+        }
+    }
+    bar.catalog.sort_by_cached_key(|a| a.name.to_lowercase());
+}
+
 pub fn snapshots() {
     keys::check_single_key();
     let mut bar = Bar::new(PathBuf::new(), true);
@@ -15,9 +61,7 @@ pub fn snapshots() {
     for (i, app) in bar.apps.iter_mut().enumerate() {
         app.pid = if i == 0 || i == 2 { 100 + i as i32 } else { 0 }
     }
-    bar.catalog.retain(|a| {
-        a.path.starts_with("/System/Applications/") || a.path == "/Applications/Safari.app"
-    });
+    guide_catalog(&mut bar);
     bar.active = 100;
     bar.window_counts.insert(100, 3);
     bar.running = bar.apps.iter().filter(|a| a.running()).cloned().collect();
@@ -84,6 +128,20 @@ pub fn snapshots() {
         bar.dismiss();
         bar.open(fly, item, false);
         bar.pop.snapshot(&format!("target/shots/{name}.png"));
+        if fly == Fly::Sound {
+            let count = |slider| {
+                bar.hits
+                    .iter()
+                    .filter(|(h, _)| match h {
+                        Hit::Mixer(mixer::Action::Slider(_)) => slider,
+                        Hit::Mixer(mixer::Action::Mute(_)) => !slider,
+                        _ => false,
+                    })
+                    .count()
+            };
+            assert_eq!((count(true), count(false)), (4, 4));
+            interaction::in_bounds(&bar);
+        }
         if fly == Fly::Calendar {
             bar.action(Hit::PickDate(2026, 12, 15), false);
             bar.pop.snapshot("target/shots/selected.png");
