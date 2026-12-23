@@ -67,6 +67,13 @@ impl Dock {
     pub fn movable(self) -> bool {
         self.available && !self.managed
     }
+    // Also called by ordinary sampling after the two-second poll ended.
+    pub fn observe(self, saved: &mut Setup) {
+        if saved.dock_after == Some(self.side as u8) {
+            saved.dock_previous = None;
+        }
+    }
+
     pub fn read() -> Self {
         let app = ns("com.apple.dock");
         let key = ns("orientation");
@@ -113,7 +120,7 @@ pub struct Pending {
     from: Side,
     to: Side,
     undo: bool,
-    previous: (Option<u8>, Option<u8>),
+    previous: Setup,
     deadline: Instant,
 }
 
@@ -134,7 +141,7 @@ impl Pending {
         let pending = Self::prepare(config, current, undo, |c| store.put(c).is_ok())?;
         if Dock::read() != current {
             if !undo {
-                (config.setup.dock_before, config.setup.dock_after) = pending.previous;
+                config.setup = pending.previous;
                 let _ = store.put(config);
             }
             return None;
@@ -162,6 +169,7 @@ impl Pending {
         };
         let old = config.setup.clone();
         if !undo {
+            config.setup.dock_previous = from.restore(&old).map(|side| side as u8);
             config.setup.dock_before = Some(from as u8);
             config.setup.dock_after = Some(to as u8);
         }
@@ -173,13 +181,14 @@ impl Pending {
             from,
             to,
             undo,
-            previous: (old.dock_before, old.dock_after),
+            previous: old,
             deadline: Instant::now() + Duration::from_secs(2),
         })
     }
 
     pub fn verify(&self, dock: Dock, now: Instant, saved: &mut Setup) -> Feedback {
         if dock.side == self.to {
+            saved.dock_previous = None;
             if !self.undo {
                 return Feedback::Moved;
             }
@@ -189,9 +198,8 @@ impl Pending {
         } else if dock.side == self.from && now < self.deadline && dock.movable() {
             Feedback::Moving
         } else {
-            // If the bar was moved onto a previously relocated Dock, a
-            // failed second move must not destroy its original undo record.
-            (saved.dock_before, saved.dock_after) = self.previous;
+            // CoreDock returns void. Timing out doesn't cancel the request.
+            // The saved destination may still become current after this poll.
             Feedback::Failed
         }
     }
@@ -241,7 +249,12 @@ mod tests {
             change.verify(dock, change.deadline, &mut config.setup),
             Feedback::Failed
         );
-        assert_eq!(config.setup, Setup::default());
+        assert_eq!(
+            (config.setup.dock_before, config.setup.dock_after),
+            (Some(2), Some(3))
+        );
+        assert_eq!(dock.side.restore(&config.setup), None);
+        assert_eq!(moved.side.restore(&config.setup), Some(Side::Bottom));
         let change = prepare(&mut config);
         assert_eq!(
             change.verify(moved, Instant::now(), &mut config.setup),
@@ -254,6 +267,20 @@ mod tests {
             Feedback::Failed
         );
         assert_eq!(moved.side.restore(&config.setup), Some(Side::Bottom));
+        assert_eq!(Side::Right.restore(&config.setup), Some(Side::Left));
+        // If CoreDock finishes later, even across a relaunch, only the
+        // newly observed move should be undoable from then on.
+        let bytes = serde_json::to_vec(&config.setup).unwrap();
+        let mut saved: Setup = serde_json::from_slice(&bytes).unwrap();
+        moved.observe(&mut saved);
+        assert_eq!(moved.side.restore(&saved), Some(Side::Bottom));
+        let late = Dock {
+            side: Side::Right,
+            ..moved
+        };
+        late.observe(&mut saved);
+        assert_eq!(late.side.restore(&saved), Some(Side::Left));
+        assert_eq!(moved.side.restore(&saved), None);
         assert!(Pending::prepare(&mut config, dock, true, |_| panic!()).is_none());
         let undo = Pending::prepare(&mut config, moved, true, |_| true).unwrap();
         assert_eq!(

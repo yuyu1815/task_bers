@@ -5,14 +5,17 @@ use block2::RcBlock;
 use objc2::{
     AllocAnyThread, available,
     rc::Retained,
-    runtime::{AnyClass, AnyObject},
+    runtime::{AnyClass, AnyObject, ProtocolObject},
 };
 use objc2_core_audio::*;
 use objc2_core_audio_types::{
     AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, kAudioFormatFlagIsFloat,
     kAudioFormatLinearPCM,
 };
-use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSNumber, NSString, NSUUID};
+use objc2_foundation::{
+    NSActivityOptions, NSArray, NSBundle, NSDictionary, NSNumber, NSObjectProtocol, NSProcessInfo,
+    NSString, NSUUID,
+};
 use std::{
     cell::RefCell,
     ffi::{CStr, c_void},
@@ -27,11 +30,35 @@ use std::{
 
 pub(super) const UID_PREFIX: &str = "dev.yuyu1815.TenBar.mix.";
 pub(crate) const UNSUPPORTED: &str = "アプリ別音量は macOS 14.2 以降で使えます";
-pub(crate) const FAILED: &str = "音声経路を作成できません";
+pub(super) const FAILED: Error = Error::Device("音声経路を作成できません");
 pub(super) const SYSTEM: u32 = kAudioObjectSystemObject as u32;
 pub(super) const GLOBAL: u32 = kAudioObjectPropertyScopeGlobal;
 const INPUT: u32 = kAudioObjectPropertyScopeInput;
-pub(super) type Result<T> = std::result::Result<T, &'static str>;
+pub(super) type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Error {
+    Denied,
+    Device(&'static str),
+}
+impl Error {
+    // Supply the failing operation for an otherwise undifferentiated HAL
+    // error. Preserve explicit denials and more specific device reasons.
+    pub fn context(self, reason: &'static str) -> Self {
+        if self == FAILED {
+            Self::Device(reason)
+        } else {
+            self
+        }
+    }
+
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::Denied => "音声収録の許可が必要です",
+            Self::Device(reason) => reason,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Device {
@@ -48,6 +75,8 @@ pub(super) struct Tap {
 // Tests substitute only the HAL boundary, including its clock.
 pub(super) trait Hal {
     type Proc: Copy;
+    type Activity;
+    fn begin_activity(&self) -> Self::Activity;
     fn now(&self) -> Instant {
         Instant::now()
     }
@@ -172,7 +201,13 @@ unsafe fn read<T: Copy>(id: u32, selector: u32, qualifier: Option<&i32>) -> Opti
     (status == 0 && size as usize == size_of::<T>()).then(|| unsafe { value.assume_init() })
 }
 fn status(code: i32) -> Result<()> {
-    if code == 0 { Ok(()) } else { Err(FAILED) }
+    if code == 0 {
+        Ok(())
+    } else if code == kAudioDevicePermissionsError {
+        Err(Error::Denied)
+    } else {
+        Err(FAILED)
+    }
 }
 fn write(id: u32, selector: u32, scope: u32, value: &mut [u8]) -> Result<()> {
     status(unsafe {
@@ -335,7 +370,7 @@ impl Mac {
 
     pub fn new(wake: SyncSender<()>, closing: Arc<AtomicBool>) -> Result<Self> {
         if !supported() {
-            return Err(UNSUPPORTED);
+            return Err(Error::Device(UNSUPPORTED));
         }
         let mut mac = Self {
             invalidated: Arc::default(),
@@ -400,8 +435,26 @@ fn float_pcm(format: AudioStreamBasicDescription) -> bool {
         && format.mBitsPerChannel == 32
 }
 
+pub(super) struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+impl Drop for Activity {
+    fn drop(&mut self) {
+        // This is the token returned by the matching beginActivity call.
+        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) }
+    }
+}
+
 impl Hal for Mac {
     type Proc = AudioDeviceIOProcID;
+    type Activity = Activity;
+
+    fn begin_activity(&self) -> Activity {
+        Activity(
+            NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+                &NSString::from_str("TenBar のアプリ別音量調節"),
+            ),
+        )
+    }
 
     fn valid(&self) -> bool {
         !self.invalidated.load(Ordering::Acquire)
@@ -441,7 +494,7 @@ impl Hal for Mac {
     }
 
     fn create_tap(&self, objects: &[u32], muted: bool) -> Result<Tap> {
-        let (create, _) = functions().ok_or(UNSUPPORTED)?;
+        let (create, _) = functions().ok_or(Error::Device(UNSUPPORTED))?;
         let uuid = NSUUID::new();
         let desc = tap_description(objects, &uuid, muted)?;
         self.check_targets(objects, muted)?;
@@ -497,12 +550,11 @@ impl Hal for Mac {
         )
     }
     fn inputs(&self, device: u32, needs_tap: bool) -> Option<usize> {
-        if needs_tap && objects(device, kAudioAggregateDevicePropertySubTapList, GLOBAL)?.is_empty()
+        if needs_tap && objects(device, kAudioAggregateDevicePropertySubTapList, GLOBAL)?.len() != 1
         {
             return None;
         }
-        let count = objects(device, kAudioDevicePropertyStreams, INPUT)?.len();
-        (!needs_tap || count > 0).then_some(count)
+        Some(objects(device, kAudioDevicePropertyStreams, INPUT)?.len())
     }
     fn float_output(&self, device: u32) -> bool {
         objects(
@@ -558,7 +610,7 @@ impl Hal for Mac {
         status(unsafe { AudioHardwareDestroyAggregateDevice(device) })
     }
     fn destroy_tap(&self, tap: &Tap) -> Result<()> {
-        let (_, destroy) = functions().ok_or(UNSUPPORTED)?;
+        let (_, destroy) = functions().ok_or(Error::Device(UNSUPPORTED))?;
         status(unsafe { destroy(tap.id) })
     }
 }
@@ -572,6 +624,19 @@ pub(super) fn bundled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_permission_error_reports_denial() {
+        assert_eq!(status(0), Ok(()));
+        assert_eq!(status(kAudioDevicePermissionsError), Err(Error::Denied));
+        for code in [
+            kAudioHardwareBadDeviceError,
+            kAudioHardwareNotReadyError,
+            -1,
+        ] {
+            assert_eq!(status(code), Err(FAILED));
+        }
+    }
 
     #[test]
     fn input_flags_use_the_native_offset_and_leave_only_the_last_stream_enabled() {

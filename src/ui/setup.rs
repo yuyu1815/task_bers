@@ -11,7 +11,7 @@ use tenbar::setup::{Call, Facts, Mac, Open, Permission, Requests, Startup, Step,
 
 pub(crate) struct State {
     started: Instant,
-    startup: Startup,
+    pub(crate) startup: Startup,
     access_watch: Watch,
     capture_watch: Watch,
     pending: Option<Pending>,
@@ -69,11 +69,12 @@ impl State {
         }
     }
 
-    fn sample(&mut self) {
+    fn sample(&mut self, saved: &mut tenbar::model::Setup) {
         self.copies = mac::duplicate_install();
         self.similar = mac::similar_bars();
         if self.pending.is_none() {
             let dock = Dock::read();
+            dock.observe(saved);
             if self.dock.side != dock.side {
                 self.feedback = Feedback::Idle;
             }
@@ -150,7 +151,7 @@ impl Bar {
             self.setup.location = location::inspect()
                 .err()
                 .filter(|reason| matches!(reason, Problem::Translocated | Problem::ReadOnly));
-            self.setup.sample();
+            self.setup.sample(&mut self.config.setup);
         }
     }
 
@@ -296,10 +297,10 @@ impl Bar {
             self.setup.requests.confirmed(Permission::Input);
         }
         let setup_open = self.setup_open();
-        if setup_open {
-            self.setup.sample();
-        }
         let saved = self.config.setup.clone();
+        if setup_open {
+            self.setup.sample(&mut self.config.setup);
+        }
         if !self.store.unreadable && (saved.seen >= tenbar::setup::VERSION || saved.open) {
             self.config.setup.had_accessibility |= self.ax;
             self.config.setup.had_capture |= self.capture;

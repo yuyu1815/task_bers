@@ -2093,7 +2093,7 @@ impl Bar {
         let (x, y) = mac::mouse();
         let activity = Activity {
             flyout: self.fly != Fly::None || self.extra_action.is_some(),
-            settings: self.preferences_open(),
+            settings: self.preferences_busy(),
             audio_adjusted: self.mix.recent_audio(),
             showing_desktop: self.showing_desktop(),
             drag: self.drag.is_some()
@@ -2119,7 +2119,7 @@ impl Bar {
                 // and restore #4's windows before the new one touches them.
                 self.restore_windows();
                 self.dismiss();
-                self.preferences_input(crate::preferences::Input::Close);
+                self.preferences_input(crate::preferences::Input::Suspend);
                 self.bar.hide();
                 keys::suspend();
                 let _ = reply.send(true);
@@ -2128,6 +2128,9 @@ impl Bar {
                 self.updates.touch();
                 self.work_area = Default::default();
                 self.run();
+                if self.config.setup.open {
+                    self.show_setup(tenbar::setup::Open::Resume);
+                }
                 self.message("更新できませんでした。設定の「更新」を確認してください");
             }
             update::Action::Quit => self.quit(),
@@ -2140,11 +2143,10 @@ impl Bar {
             }
             return;
         }
-        if !matches!(
-            event,
-            Event::Tick | Event::Outside | Event::Workspace { .. } | Event::Screens
-        ) {
-            self.updates.touch();
+        match event {
+            Event::Tick | Event::Outside | Event::Workspace { .. } | Event::Screens => {}
+            Event::Preferences(input) if !input.interaction() => {}
+            _ => self.updates.touch(),
         }
         match event {
             Event::DropApp(path) => {

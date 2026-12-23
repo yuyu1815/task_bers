@@ -90,7 +90,9 @@ impl Panel {
         let Some(row) = self.rows.iter_mut().find(|r| r.source.key == source.key) else {
             return false;
         };
-        if row.level == level && row.problem.is_none() {
+        let retry =
+            self.permission == Permission::Blocked && level.adjusted() && self.pending.is_none();
+        if row.level == level && row.problem.is_none() && !retry {
             return false;
         }
         row.level = level;
@@ -542,7 +544,7 @@ impl Bar {
             };
             s.text(
                 r(13., footer, w - if reset { 138. } else { 26. }, foot),
-                status,
+                self.mixer.problem.filter(|_| n > 0).unwrap_or(status),
                 t.hint,
                 11.5,
             );
@@ -623,6 +625,7 @@ impl Bar {
             };
         } else {
             self.mixer.rows[0].problem = Some(crate::sound::FAILED);
+            self.mixer.problem = Some(crate::sound::ORIGINAL_VOLUME);
         }
         self.resize_mixer();
     }
@@ -631,6 +634,30 @@ impl Bar {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_slider_can_retry_its_current_value_once_per_drag() {
+        let source = Source::example("/Music.app", "Music");
+        let level = Level::new(50);
+        let mut panel = Panel {
+            rows: vec![Row {
+                source: source.clone(),
+                level,
+                problem: None,
+            }],
+            permission: Permission::Blocked,
+            ..Default::default()
+        };
+        assert!(panel.edit(&source, level));
+        assert!(!panel.edit(&source, level));
+        let mut config = Config {
+            mixer_verified: true,
+            ..Default::default()
+        };
+        panel.commit(&mut config, Permission::Unknown);
+        assert!(config.mixer_verified);
+        assert!(panel.edit(&source, level));
+    }
 
     #[test]
     fn one_commit_keeps_only_the_final_drag_value_and_actual_permission() {

@@ -55,8 +55,18 @@ pub fn replacement(executable: &Path) -> Command {
     command
 }
 
-pub fn relaunch() -> io::Result<()> {
-    replacement(&std::env::current_exe()?).spawn()?;
+pub const SETUP_RESTART: &str = "--setup-restart";
+
+fn relaunch_command(executable: &Path, from_setup: bool) -> Command {
+    let mut command = replacement(executable);
+    if from_setup {
+        command.arg(SETUP_RESTART);
+    }
+    command
+}
+
+pub fn relaunch(from_setup: bool) -> io::Result<()> {
+    relaunch_command(&std::env::current_exe()?, from_setup).spawn()?;
     Ok(())
 }
 
@@ -95,6 +105,23 @@ fn inspect_only_the_confirmation_events_without_sending_them() {
             assert_eq!(id.to_be_bytes(), expected);
         }
     });
+}
+
+#[test]
+fn only_the_setup_button_marks_the_child_for_keyboard_focus() {
+    let app = Path::new("fake-tenbar");
+    for from_setup in [false, true] {
+        let command = relaunch_command(app, from_setup);
+        let mut args = command.get_args();
+        assert_eq!(args.next().unwrap(), "--relaunch");
+        assert_eq!(
+            args.next().and_then(|arg| arg.to_str()),
+            from_setup.then_some(SETUP_RESTART)
+        );
+        assert!(args.next().is_none());
+    }
+    // Both update and rollback append their own marker to the same base.
+    assert_eq!(replacement(app).get_args().count(), 1);
 }
 
 #[test]

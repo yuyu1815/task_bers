@@ -2,7 +2,7 @@
 //! Each successful acquisition immediately gains an owner, so a failed build
 //! and a normal shutdown release exactly the same resources in reverse order.
 use super::{
-    hal::{Device, FAILED, Hal, Result, Tap},
+    hal::{Device, Error, FAILED, Hal, Result, Tap},
     probe::Verified,
     render::{Client, Meters},
 };
@@ -15,6 +15,16 @@ use std::{
 
 pub(super) const RETRY: Duration = Duration::from_millis(400);
 pub(super) const ATTEMPTS: u8 = 3;
+const NO_TAP_STREAM: Error = Error::Device("音声入力を確認できません");
+const FORMAT: Error = Error::Device("出力形式を確認してください");
+
+// A sub-tap can be listed before its stream exists. This aggregate has one
+// device and one stereo mixdown. Only the extra stream belongs to our tap.
+fn tap_index(hal: &impl Hal, output: u32, aggregate: u32) -> Option<usize> {
+    let device_inputs = hal.inputs(output, false)?;
+    let inputs = hal.inputs(aggregate, true)?;
+    (inputs == device_inputs.checked_add(1)?).then_some(device_inputs)
+}
 
 fn ready(hal: &impl Hal) -> Result<()> {
     if hal.valid() && !hal.closing() {
@@ -22,6 +32,14 @@ fn ready(hal: &impl Hal) -> Result<()> {
     } else {
         Err(FAILED)
     }
+}
+
+// Only creating the tap and starting IO can wait for a permission answer.
+// In particular the aggregate's stream retry sleeps must never count.
+fn timed<T>(hal: &impl Hal, call: impl FnOnce() -> Result<T>) -> Result<(T, Duration)> {
+    let start = hal.now();
+    let value = call()?;
+    Ok((value, hal.now().duration_since(start)))
 }
 
 pub(super) struct Io<H: Hal> {
@@ -52,7 +70,7 @@ impl<H: Hal> Io<H> {
                 unsafe {
                     drop(Box::from_raw(client.as_ptr()));
                 }
-                return Err(e);
+                return Err(e.context("音声処理を登録できません"));
             }
         };
         let io = Self {
@@ -67,25 +85,27 @@ impl<H: Hal> Io<H> {
         // Stream usage is per IOProc. Never start with a live microphone if
         // excluding the device's own inputs failed.
         if inputs > usize::from(tap.is_some()) {
-            io.hal.select_inputs(device, id, inputs, tap)?;
+            io.hal
+                .select_inputs(device, id, inputs, tap)
+                .map_err(|e| e.context("音声入力を選択できません"))?;
         }
         Ok(io)
     }
 
-    pub fn signal(hal: Rc<H>, device: &Device, diagnostic: bool) -> Result<Self> {
+    pub fn signal(hal: Rc<H>, device: &Device, diagnostic: bool) -> Result<(Self, Duration)> {
         ready(&*hal)?;
         if !hal.float_output(device.id) {
-            return Err(FAILED);
+            return Err(FORMAT);
         }
         ready(&*hal)?;
-        let inputs = hal.inputs(device.id, false).ok_or(FAILED)?;
+        let inputs = hal.inputs(device.id, false).ok_or(NO_TAP_STREAM)?;
         let mut io = Self::register(hal, device.id, Client::signal(diagnostic), inputs, None)?;
-        io.start(device)?;
-        Ok(io)
+        let elapsed = io.start(device)?;
+        Ok((io, elapsed))
     }
-    fn start(&mut self, output: &Device) -> Result<()> {
+    fn start(&mut self, output: &Device) -> Result<Duration> {
         if self.running {
-            return Ok(());
+            return Ok(Duration::ZERO);
         }
         ready(&*self.hal)?;
         if self.hal.output().as_ref() != Some(output) {
@@ -95,8 +115,10 @@ impl<H: Hal> Io<H> {
         self.meters.calls.store(0, Ordering::Relaxed);
         // Stop even a partially successful start on the error path.
         self.running = true;
-        self.hal.start(self.device, self.id)?;
-        ready(&*self.hal)
+        let (_, elapsed) = timed(&*self.hal, || self.hal.start(self.device, self.id))
+            .map_err(|e| e.context("音声機器を開始できません"))?;
+        ready(&*self.hal)?;
+        Ok(elapsed)
     }
     fn stop(&mut self) -> Result<()> {
         if self.running && self.hal.valid() {
@@ -132,13 +154,18 @@ struct Aggregate<H: Hal> {
     objects: Vec<u32>,
     muted: bool,
 }
-impl<H: Hal> Drop for Aggregate<H> {
-    fn drop(&mut self) {
+impl<H: Hal> Aggregate<H> {
+    fn disconnect(&mut self) {
         if self.hal.valid()
-            && let Some(id) = self.id
+            && let Some(id) = self.id.take()
         {
             let _ = self.hal.destroy_aggregate(id);
         }
+    }
+}
+impl<H: Hal> Drop for Aggregate<H> {
+    fn drop(&mut self) {
+        self.disconnect();
         if self.hal.valid() && self.hal.destroy_tap(&self.tap).is_err() && self.hal.valid() {
             // A failed destroy must not leave a muted process hanging.
             if self.muted {
@@ -151,41 +178,22 @@ impl<H: Hal> Drop for Aggregate<H> {
     }
 }
 
-enum Purpose {
-    App(Verified, f32),
-    Check(bool),
-}
-pub(super) struct Route<H: Hal> {
-    // Field drop order matters: stop and destroy the IOProc before its device.
-    io: Io<H>,
+// A device may take several polls to add its tap stream. Playback keeps this
+// owner between worker ticks so the waits of many apps never add up.
+pub(super) struct Pending<H: Hal> {
     aggregate: Aggregate<H>,
-    pub output: Device,
+    polls: u8,
 }
 
-impl<H: Hal> Route<H> {
-    pub fn playback(
-        hal: Rc<H>,
-        output: &Device,
-        objects: &[u32],
-        permit: Verified,
-        gain: f32,
-    ) -> Result<Self> {
-        Self::open(hal, output, objects, Purpose::App(permit, gain))
-    }
-    pub fn listen(hal: Rc<H>, output: &Device, diagnostic: bool) -> Result<Self> {
-        ready(&*hal)?;
-        let own = hal.own_process()?;
-        Self::open(hal, output, &[own], Purpose::Check(diagnostic))
-    }
-
-    fn open(hal: Rc<H>, output: &Device, objects: &[u32], purpose: Purpose) -> Result<Self> {
+impl<H: Hal> Pending<H> {
+    fn new(hal: Rc<H>, output: &Device, objects: &[u32], muted: bool) -> Result<(Self, Duration)> {
         ready(&*hal)?;
         if objects.is_empty() || objects.contains(&0) || hal.output().as_ref() != Some(output) {
             return Err(FAILED);
         }
         ready(&*hal)?;
-        let muted = matches!(purpose, Purpose::App(..));
-        let tap = hal.create_tap(objects, muted)?;
+        let (tap, tap_time) = timed(&*hal, || hal.create_tap(objects, muted))
+            .map_err(|e| e.context("音声入力を作れません"))?;
         let mut aggregate = Aggregate {
             hal: hal.clone(),
             tap,
@@ -194,41 +202,106 @@ impl<H: Hal> Route<H> {
             muted,
         };
         ready(&*hal)?;
-        let id = hal.create_aggregate(output, &aggregate.tap)?;
+        let id = hal
+            .create_aggregate(output, &aggregate.tap)
+            .map_err(|e| e.context("出力機器を準備できません"))?;
         aggregate.id = Some(id);
         ready(&*hal)?;
         let _ = hal.set_frames(id, 256);
-        let mut inputs = None;
-        for attempt in 0..ATTEMPTS {
-            if attempt > 0 {
-                hal.wait(RETRY);
-            }
-            ready(&*hal)?;
-            inputs = hal.inputs(id, true).filter(|n| *n > 0);
-            if inputs.is_some() {
-                break;
-            }
+        Ok((
+            Self {
+                aggregate,
+                polls: 0,
+            },
+            tap_time,
+        ))
+    }
+
+    fn stream(&mut self, output: &Device) -> Result<Option<usize>> {
+        let hal = &*self.aggregate.hal;
+        ready(hal)?;
+        self.polls += 1;
+        let index = tap_index(hal, output.id, self.aggregate.id.ok_or(FAILED)?);
+        if index.is_none() && self.polls >= ATTEMPTS {
+            return Err(NO_TAP_STREAM);
         }
-        let inputs = inputs.ok_or(FAILED)?;
-        let index = inputs - 1;
+        Ok(index)
+    }
+
+    fn start(self, output: &Device, index: usize, client: Client) -> Result<(Route<H>, Duration)> {
+        let aggregate = self.aggregate;
+        let hal = aggregate.hal.clone();
+        let id = aggregate.id.ok_or(FAILED)?;
         ready(&*hal)?;
         if !hal.float_output(id) {
-            return Err("出力形式を確認してください");
+            return Err(FORMAT);
         }
-        let client = match purpose {
-            Purpose::App(_, gain) => Client::playback(index, gain),
-            Purpose::Check(diagnostic) => Client::listener(index, diagnostic),
+        let mut io = Io::register(hal, id, client, index + 1, Some(index))?;
+        let start_time = io.start(output)?;
+        Ok((
+            Route {
+                io,
+                aggregate,
+                output: output.clone(),
+                index,
+            },
+            start_time,
+        ))
+    }
+}
+
+pub(super) struct Route<H: Hal> {
+    // Field drop order matters: stop and destroy the IOProc before its device.
+    io: Io<H>,
+    aggregate: Aggregate<H>,
+    pub output: Device,
+    index: usize,
+}
+
+impl<H: Hal> Route<H> {
+    pub fn playback(
+        hal: Rc<H>,
+        output: &Device,
+        objects: &[u32],
+        _permit: Verified,
+        gain: f32,
+        pending: &mut Option<Pending<H>>,
+    ) -> Result<Option<Self>> {
+        let mut build = match pending.take() {
+            Some(build) => build,
+            None => Pending::new(hal, output, objects, true)?.0,
         };
-        let mut io = Io::register(hal, id, client, inputs, Some(index))?;
-        io.start(output)?;
-        Ok(Self {
-            io,
-            aggregate,
-            output: output.clone(),
-        })
+        let Some(index) = build.stream(output)? else {
+            *pending = Some(build);
+            return Ok(None);
+        };
+        let (route, _) = build.start(output, index, Client::playback(index, gain))?;
+        Ok(Some(route))
+    }
+    pub fn listen(hal: Rc<H>, output: &Device, diagnostic: bool) -> Result<(Self, Duration)> {
+        ready(&*hal)?;
+        let own = hal.own_process()?;
+        let (mut build, tap_time) = Pending::new(hal.clone(), output, &[own], false)?;
+        loop {
+            if let Some(index) = build.stream(output)? {
+                let (route, start) =
+                    build.start(output, index, Client::listener(index, diagnostic))?;
+                return Ok((route, tap_time + start));
+            }
+            hal.wait(RETRY);
+        }
     }
     pub fn objects(&self) -> &[u32] {
         &self.aggregate.objects
+    }
+    // Stop touching a vanished device immediately. The tap has its own
+    // lifetime and still suppresses the app's unattenuated output.
+    pub fn disconnect(&mut self) {
+        self.io.finish();
+        self.aggregate.disconnect();
+    }
+    pub fn detached(&self) -> bool {
+        self.aggregate.id.is_none()
     }
     pub fn retarget(&mut self, objects: &[u32]) -> Result<()> {
         let a = &mut self.aggregate;
@@ -247,7 +320,13 @@ impl<H: Hal> Route<H> {
         self.io.running
     }
     pub fn resume(&mut self) -> Result<()> {
-        self.io.start(&self.output)
+        ready(&*self.io.hal)?;
+        if self.detached()
+            || tap_index(&*self.io.hal, self.output.id, self.io.device) != Some(self.index)
+        {
+            return Err(NO_TAP_STREAM);
+        }
+        self.io.start(&self.output).map(|_| ())
     }
     pub fn pause(&mut self) -> Result<()> {
         self.io.stop()

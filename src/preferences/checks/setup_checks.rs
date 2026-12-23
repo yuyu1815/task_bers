@@ -363,6 +363,39 @@ pub(super) fn run() {
         assert!(!b.config.setup.open);
         assert_eq!(b.preferences_open(), target == Target::Back);
     }
+    // Follow the same command path as update suspension, without starting
+    // the updater. A passive window must not turn into a user dismissal.
+    b.config.setup = Default::default();
+    b.show_setup(Open::Upgrade);
+    let saved = b.config.setup.clone();
+    assert!(saved.open && !saved.skipped_accessibility);
+    for input in [
+        Input::Focus,
+        Input::Resize,
+        Input::Move(10., 30.),
+        Input::Blur,
+    ] {
+        b.preferences_input(input);
+        assert!(b.preferences_open() && !b.preferences_busy());
+    }
+    b.preferences_input(Input::Suspend);
+    assert!(!b.preferences_open());
+    assert_eq!(b.config.setup, saved);
+    let facts = b.setup_facts();
+    let mut startup = tenbar::setup::Startup::new(&saved, false, false, facts);
+    startup.relaunched(false);
+    let resume = startup.take(facts, &mut b.config.setup).unwrap();
+    assert_eq!(resume, Open::Resume);
+    assert!(!resume.focus());
+    b.show_setup(resume);
+    assert!(!b.preferences_busy());
+    b.preferences_input(Input::Key(48));
+    assert!(b.preferences_busy());
+    b.preferences_input(Input::Close);
+    assert!(!b.config.setup.open && b.config.setup.skipped_accessibility);
+    b.show_setup(Open::Manual(None));
+    assert!(b.preferences_busy());
+    b.preferences_input(Input::Close);
     println!(
         "Verified setup, permission links, keyboard, Dock fallback, text widths and native accessibility children at seven sizes"
     );

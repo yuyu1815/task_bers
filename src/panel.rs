@@ -88,6 +88,7 @@ define_class!(
                 if p.y>=size.height-32. && p.x>48. && p.x<size.width-138. {
                     if e.clickCount()==2 { dispatch(Event::Preferences(PrefInput::Zoom)) }
                     else { unsafe {
+                        dispatch(Event::Preferences(PrefInput::WindowGesture));
                         let win:Id=msg_send![self,window];
                         let _:()=msg_send![&*win,performWindowDragWithEvent:e];
                     } }
@@ -109,6 +110,8 @@ define_class!(
         fn preference_blur(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Blur)) }
         #[unsafe(method(preferenceSizeChanged:))]
         fn resize(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::Resize)) }
+        #[unsafe(method(preferenceWillResize:))]
+        fn live_resize(&self,_note:&AnyObject){ dispatch(Event::Preferences(PrefInput::WindowGesture)) }
         #[unsafe(method(mouseUp:))]
         fn up(&self,e:&NSEvent){ self.pointer(e,Pointer::Up); }
         #[unsafe(method(mouseDragged:))]
@@ -336,6 +339,7 @@ impl Panel {
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceFocus:),name:&*ns("NSWindowDidBecomeKeyNotification"),object:&*win];
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceBlur:),name:&*ns("NSWindowDidResignKeyNotification"),object:&*win];
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceSizeChanged:),name:&*ns("NSWindowDidResizeNotification"),object:&*win];
+                let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceWillResize:),name:&*ns("NSWindowWillStartLiveResizeNotification"),object:&*win];
             }
             if !popup {
                 let _: () = msg_send![&*win,setMovable:false];

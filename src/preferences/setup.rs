@@ -237,7 +237,7 @@ impl Preferences {
             }
             Action::Permission(permission) => b.permission_button(permission),
             _ if b.demo => return,
-            Action::Restart => b.command(Command::Relaunch),
+            Action::Restart => b.command(Command::RelaunchSetup),
             Action::Applications => {
                 if !mac::place("/Applications") {
                     b.message("Finder で「アプリケーション」を開いてください。");
@@ -473,7 +473,10 @@ fn dock_row(b: &Bar, moved: bool, step: &mut StepRow) -> String {
     } else if !dock.available {
         "この Mac では、Dock の位置を自分で変更してください。"
     } else if b.setup.feedback == Feedback::Failed {
-        "Dock を移せませんでした。Mac の設定で位置を変えてください。"
+        if moved {
+            step.button("元に戻す", Action::Undo);
+        }
+        "Dock の移動を確認できませんでした。Mac の設定で位置を確認してください。"
     } else if moved && dock.side.destination(b.config.edge).is_none() {
         step.done = true;
         step.button("次へ", Action::Later);

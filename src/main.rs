@@ -162,6 +162,14 @@ fn main() {
         let _network = status::Monitor::start();
         keys::init();
         let mut bar = Bar::new(path.join("settings.json"), false);
+        if restart {
+            // --updated and --restored both carry a handoff receipt.
+            let from_setup = receipt.is_none()
+                && std::env::args_os()
+                    .nth(2)
+                    .is_some_and(|arg| arg == power::SETUP_RESTART);
+            bar.setup.startup.relaunched(from_setup);
+        }
         bar.bar.observe();
         bar.run();
         bar.updates.start(lock, receipt);

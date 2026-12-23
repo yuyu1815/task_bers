@@ -137,6 +137,9 @@ pub struct Setup {
     // Store CoreDock's numbers so an unknown future value never invalidates Config.
     pub dock_before: Option<u8>,
     pub dock_after: Option<u8>,
+    // Undo for an earlier move while a second move is still unconfirmed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dock_previous: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

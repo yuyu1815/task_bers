@@ -97,6 +97,35 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn a_replacement_without_settings_uses_the_upgrade_delay_and_recommendations() {
+        use crate::setup::{Facts, Open, Startup};
+        use std::time::Duration;
+
+        let path = std::env::temp_dir()
+            .join(format!("tenbar-no-settings-{}", std::process::id()))
+            .join("settings.json");
+        let (mut config, store) = Store::open(path);
+        assert!(store.fresh && !store.unreadable && config.auto_update);
+        let missing = Facts::default();
+        let mut startup = Startup::new(&config.setup, store.fresh, store.unreadable, missing);
+        startup.relaunched(false);
+        assert!(!startup.due(Duration::from_secs(1)));
+        assert!(startup.due(Duration::from_secs(6)));
+        assert_eq!(
+            startup.take(missing, &mut config.setup),
+            Some(Open::Upgrade)
+        );
+        let complete = Facts {
+            ax: true,
+            capture: true,
+            ..missing
+        };
+        let mut startup = Startup::new(&config.setup, store.fresh, store.unreadable, complete);
+        startup.relaunched(false);
+        assert_eq!(startup.take(complete, &mut config.setup), None);
+    }
+
+    #[test]
     fn only_absent_or_valid_legacy_settings_default_to_auto_update() {
         let dir = std::env::temp_dir().join(format!("tenbar-autoupdate-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();

@@ -65,6 +65,7 @@ pub enum Command {
     Sleep,
     MacPower(crate::power::Dialog),
     Relaunch,
+    RelaunchSetup,
 }
 impl Bar {
     fn row(&mut self, name: impl Into<String>, command: Command, checked: bool) -> Row {
@@ -804,7 +805,7 @@ impl Bar {
                 }
                 return;
             }
-            Relaunch => {
+            Relaunch | RelaunchSetup => {
                 if self.demo {
                     return;
                 }
@@ -814,7 +815,7 @@ impl Bar {
                         return;
                     }
                 }
-                if crate::power::relaunch().is_ok() {
+                if crate::power::relaunch(matches!(command, RelaunchSetup)).is_ok() {
                     self.quit();
                 } else {
                     self.message("TenBar を再起動できませんでした")

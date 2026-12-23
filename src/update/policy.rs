@@ -127,10 +127,10 @@ impl Activity {
     pub fn busy(self) -> bool {
         self.flyout || self.drag || self.settings || self.keyboard || self.pointer
     }
-    pub fn can_install(self, quiet: Duration) -> bool {
+    pub fn can_install(self, quiet: Duration, ready_for: Duration) -> bool {
         !self.busy()
             && !self.mouse_down
-            && !self.audio_adjusted
+            && (!self.audio_adjusted || ready_for >= Duration::from_secs(DAY))
             && !self.showing_desktop
             && quiet >= Duration::from_secs(180)
     }
@@ -249,11 +249,56 @@ mod tests {
     }
 
     #[test]
+    fn after_a_day_only_the_audio_veto_expires() {
+        let quiet = Duration::from_secs(180);
+        let day = Duration::from_secs(DAY);
+        let audio = Activity {
+            audio_adjusted: true,
+            ..Default::default()
+        };
+        assert!(!audio.can_install(quiet, day - Duration::from_nanos(1)));
+        assert!(audio.can_install(quiet, day));
+        assert!(!audio.can_install(quiet - Duration::from_nanos(1), day));
+        for busy in [
+            Activity {
+                settings: true,
+                ..audio
+            },
+            Activity {
+                drag: true,
+                ..audio
+            },
+            Activity {
+                keyboard: true,
+                ..audio
+            },
+            Activity {
+                pointer: true,
+                ..audio
+            },
+            Activity {
+                flyout: true,
+                ..audio
+            },
+            Activity {
+                mouse_down: true,
+                ..audio
+            },
+            Activity {
+                showing_desktop: true,
+                ..audio
+            },
+        ] {
+            assert!(!busy.can_install(quiet, day));
+        }
+    }
+
+    #[test]
     fn require_a_quiet_bar_and_no_interaction() {
         let quiet = Duration::from_secs(180);
         let free = Activity::default();
-        assert!(!free.can_install(quiet - Duration::from_nanos(1)));
-        assert!(free.can_install(quiet));
+        assert!(!free.can_install(quiet - Duration::from_nanos(1), Duration::ZERO));
+        assert!(free.can_install(quiet, Duration::ZERO));
         for busy in [
             Activity {
                 flyout: true,
@@ -281,7 +326,7 @@ mod tests {
                 ..free
             },
         ] {
-            assert!(!busy.can_install(quiet));
+            assert!(!busy.can_install(quiet, Duration::ZERO));
         }
     }
 }

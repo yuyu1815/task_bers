@@ -8,11 +8,15 @@ mod render;
 mod route;
 pub use apps::Source;
 #[cfg(debug_assertions)]
-pub(crate) use hal::{FAILED, UNSUPPORTED};
+pub(crate) use hal::UNSUPPORTED;
+#[cfg(debug_assertions)]
+pub(crate) const FAILED: &str = hal::FAILED.message();
 pub use mixer::Mixer;
 pub use probe::{Permission, check_mixer};
 use std::ffi::c_void;
 pub use tenbar::model::AppVolume as Level;
+pub(crate) const ORIGINAL_VOLUME: &str = "一部の音は元の音量に戻りました";
+
 #[repr(C)]
 struct Address {
     selector: u32,

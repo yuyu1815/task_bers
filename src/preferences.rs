@@ -89,13 +89,31 @@ pub enum Input {
     Resize,
     Focus,
     Blur,
+    WindowGesture,
     Zoom,
     Close,
+    Suspend,
     Text,
     Search,
     Press(Target, u64),
     Scroll(f64, u64),
 }
+
+impl Input {
+    pub(crate) fn interaction(self) -> bool {
+        !matches!(
+            self,
+            Self::Move(..) | Self::Focus | Self::Blur | Self::Resize | Self::Suspend
+        )
+    }
+
+    fn observe(self, checklist: &mut Checklist) {
+        if self.interaction() {
+            checklist.unattended = false;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Back,
@@ -530,9 +548,10 @@ impl Bar {
     }
     pub fn toggle_preferences(&mut self) {
         self.dismiss();
-        if let Some(p) = self.preferences.as_ref().filter(|p| p.shown)
+        if let Some(p) = self.preferences.as_mut().filter(|p| p.shown)
             && !self.demo
         {
+            p.checklist.unattended = false;
             if p.panel.key() {
                 p.panel.minimize();
             } else {
@@ -548,6 +567,11 @@ impl Bar {
     }
     pub fn preferences_open(&self) -> bool {
         self.preferences.as_ref().is_some_and(|p| p.shown)
+    }
+    pub(crate) fn preferences_busy(&self) -> bool {
+        self.preferences
+            .as_ref()
+            .is_some_and(|p| p.shown && (p.page != Page::Setup || !p.checklist.unattended))
     }
     pub fn refresh_preferences(&mut self) {
         if let Some(mut p) = self.preferences.take() {
@@ -565,7 +589,10 @@ impl Bar {
                 }
                 let setup = p.page == Page::Setup;
                 p.input(self, input);
-                if setup && (!p.shown || p.page != Page::Setup) {
+                // The replacement resumes the saved open checklist. Only a
+                // user close or navigation away records the skipped steps.
+                if setup && !matches!(input, Input::Suspend) && (!p.shown || p.page != Page::Setup)
+                {
                     self.finish_setup(!p.shown);
                 }
                 if !p.shown {
@@ -818,6 +845,7 @@ impl Preferences {
         }
     }
     fn input(&mut self, b: &mut Bar, input: Input) {
+        input.observe(&mut self.checklist);
         match input {
             Input::Scroll(direction, generation) => {
                 if self.page == Page::Setup && self.panel.current_accessibility(generation) {
@@ -832,11 +860,11 @@ impl Preferences {
                     self.perform(b, target);
                 }
             }
-            Input::Close => self.close(),
+            Input::Close | Input::Suspend => self.close(),
             Input::Key(code) => self.key(b, code, false),
             Input::FieldKey(code) => self.key(b, code, true),
             Input::Zoom => self.zoom(b),
-            Input::Focus => {}
+            Input::Focus | Input::WindowGesture => {}
             Input::Blur => {
                 self.down = None;
                 self.hot = None;
@@ -956,6 +984,49 @@ impl Preferences {
         {
             self.scroll = ((y - 100. - offset) / travel).clamp(0., 1.) * self.max_scroll;
             self.draw(b);
+        }
+    }
+}
+
+#[test]
+fn automatic_setup_is_idle_until_a_deliberate_action() {
+    use tenbar::{
+        model::Setup,
+        setup::{ACCESS, Facts},
+    };
+    for mode in [
+        Open::Fresh,
+        Open::Upgrade,
+        Open::Resume,
+        Open::Revoked(ACCESS),
+        Open::SetupRestart,
+        Open::Manual(None),
+    ] {
+        let mut saved = Setup::default();
+        let mut checklist = Checklist::begin(Facts::default(), &mut saved, mode);
+        for event in [
+            Input::Suspend,
+            Input::Focus,
+            Input::Move(1., 1.),
+            Input::Resize,
+            Input::Blur,
+        ] {
+            event.observe(&mut checklist);
+            assert_eq!(checklist.unattended, !matches!(mode, Open::Manual(_)));
+        }
+        for event in [
+            Input::WindowGesture,
+            Input::Zoom,
+            Input::Key(48),
+            Input::Mouse(1., 1., Pointer::Down),
+            Input::Mouse(1., 1., Pointer::Wheel(1.)),
+            Input::Press(Target::Finish, 1),
+            Input::Scroll(1., 1),
+        ] {
+            let mut list = Checklist::begin(Facts::default(), &mut saved, mode);
+            event.observe(&mut list);
+            Input::Blur.observe(&mut list);
+            assert!(!list.unattended);
         }
     }
 }

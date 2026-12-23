@@ -74,6 +74,9 @@ impl Facts {
 #[derive(Default)]
 pub struct Checklist {
     pub selected: Option<Step>,
+    // Only an automatically opened page with no user input may be
+    // interrupted by an automatic update.
+    pub unattended: bool,
     deferred: Vec<Step>,
 }
 impl Checklist {
@@ -95,7 +98,10 @@ impl Checklist {
             saved.skipped_capture = false;
         }
         facts.remember_grants(saved);
-        let mut list = Self::default();
+        let mut list = Self {
+            unattended: !matches!(mode, Open::Manual(_)),
+            ..Self::default()
+        };
         let requested = match mode {
             Open::Manual(step) => step,
             Open::Revoked(step) => Some(step),
@@ -159,12 +165,13 @@ pub enum Open {
     Fresh,
     Upgrade,
     Resume,
+    SetupRestart,
     Revoked(Step),
     Manual(Option<Step>),
 }
 impl Open {
     pub fn focus(self) -> bool {
-        self != Self::Upgrade
+        matches!(self, Self::Manual(_) | Self::Fresh | Self::SetupRestart)
     }
 }
 
@@ -189,6 +196,17 @@ impl Startup {
         } else {
             None
         })
+    }
+
+    /// A replacement of a running instance is never a first launch, even
+    /// when that instance hadn't written settings.json yet. Only the explicit
+    /// setup button asks to resume with keyboard focus in the new process.
+    pub fn relaunched(&mut self, from_setup: bool) {
+        self.0 = match self.0 {
+            Some(Open::Fresh) => Some(Open::Upgrade),
+            Some(Open::Resume | Open::Revoked(_)) if from_setup => Some(Open::SetupRestart),
+            other => other,
+        };
     }
 
     pub fn remaining(&self, elapsed: Duration) -> Option<Duration> {
@@ -356,8 +374,17 @@ impl Side {
         }
     }
     pub fn restore(self, saved: &Setup) -> Option<Self> {
-        let original = Self::from_number(saved.dock_before?)?;
-        (saved.dock_after == Some(self as u8) && original != self).then_some(original)
+        let from = Self::from_number(saved.dock_before?)?;
+        let to = Self::from_number(saved.dock_after?)?;
+        if self == to && from != to {
+            Some(from)
+        } else if self == from && from != to {
+            // A second move may still be pending. Keep the previous undo
+            // available only at the location where it was valid.
+            Self::from_number(saved.dock_previous?).filter(|&old| old != self)
+        } else {
+            None
+        }
     }
 }
 
@@ -414,6 +441,30 @@ mod tests {
             Startup::new(&saved, false, true, missing).take(missing, &mut saved),
             None
         );
+    }
+
+    #[test]
+    fn only_a_fresh_launch_a_manual_open_and_the_setup_restart_take_keyboard_focus() {
+        assert!(Open::Manual(None).focus());
+        assert!(Open::Manual(Some(CAPTURE)).focus());
+        assert!(Open::Fresh.focus());
+        assert!(!Open::Upgrade.focus());
+        assert!(!Open::Resume.focus());
+        assert!(!Open::Revoked(ACCESS).focus());
+        assert!(!Open::Revoked(CAPTURE).focus());
+        let mut saved = Setup {
+            open: true,
+            ..Default::default()
+        };
+        let facts = Facts::default();
+        for from_setup in [false, true] {
+            let mut startup = Startup::new(&saved, false, false, facts);
+            startup.relaunched(from_setup);
+            assert_eq!(startup.take(facts, &mut saved).unwrap().focus(), from_setup);
+            assert_eq!(startup.take(facts, &mut saved), None);
+        }
+        let mut next_login = Startup::new(&saved, false, false, facts);
+        assert_eq!(next_login.take(facts, &mut saved), Some(Open::Resume));
     }
 
     #[test]

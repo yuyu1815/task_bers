@@ -148,6 +148,7 @@ pub struct Updates {
     notice: Option<String>,
     worker: Option<Worker>,
     ready: Option<Arc<Package>>,
+    ready_since: Duration,
     last_touch: Instant,
     due: Duration,
     check_failures: u32,
@@ -169,6 +170,7 @@ impl Default for Updates {
             notice: None,
             worker: None,
             ready: None,
+            ready_since: Duration::ZERO,
             last_touch: Instant::now(),
             due: now() + STARTUP,
             check_failures: 0,
@@ -287,6 +289,15 @@ impl Updates {
                 self.check_failures = 0;
                 self.due = next_check(now(), 0);
                 if let Done::Ready(package) = done {
+                    // Revalidating a cached version or deferring its installation
+                    // must not restart the wait for quiet audio.
+                    if self
+                        .ready
+                        .as_ref()
+                        .is_none_or(|old| old.version != package.version)
+                    {
+                        self.ready_since = now();
+                    }
                     self.status = Status::Ready(package.version);
                     self.ready = Some(package);
                 } else {
@@ -326,7 +337,11 @@ impl Updates {
         if activity.busy() {
             self.touch();
         }
-        let idle = activity.can_install(self.last_touch.elapsed());
+        let ready_for = self
+            .ready
+            .as_ref()
+            .map_or(Duration::ZERO, |_| now().saturating_sub(self.ready_since));
+        let idle = activity.can_install(self.last_touch.elapsed(), ready_for);
         // Acknowledge only after Bar::run and the first AppKit timer callback.
         if let Some(receipt) = self.receipt.take() {
             let restored = receipt.restored;
@@ -493,6 +508,33 @@ mod tests {
         assert!(updates.package_for_apply(true, Duration::MAX).is_some());
         updates.finish(Err(install::BLOCKED));
         assert!(updates.package_for_apply(false, now()).is_none());
+    }
+
+    #[test]
+    fn audio_wait_follows_the_ready_version_through_rechecks_and_final_confirmation() {
+        let audio = Activity {
+            audio_adjusted: true,
+            ..Default::default()
+        };
+        let v = Version([9, 8, 7]);
+        let (mut updates, _) = pending(true);
+        updates.finish(Ok(Done::Ready(package(v))));
+        assert!(matches!(updates.poll(true, true, audio), Action::None));
+        updates.ready_since = now() - Duration::from_secs(86400);
+        updates.finish(Ok(Done::Deferred));
+        updates.finish(Ok(Done::Ready(package(v))));
+        // No lock in this test, so apply signals a refresh but cannot start a worker.
+        assert!(matches!(updates.poll(true, true, audio), Action::Refresh));
+        let (mut job, tx) = pending(true);
+        updates.worker = job.worker.take();
+        let (answer, _receive) = mpsc::channel();
+        tx.send(Progress::Confirm(answer)).unwrap();
+        assert!(matches!(
+            updates.poll(true, true, audio),
+            Action::Suspend(_)
+        ));
+        updates.finish(Ok(Done::Ready(package(Version([9, 8, 8])))));
+        assert!(matches!(updates.poll(true, true, audio), Action::None));
     }
 
     #[test]
