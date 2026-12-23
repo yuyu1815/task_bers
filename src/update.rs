@@ -3,7 +3,7 @@
 mod archive;
 mod handoff;
 mod install;
-mod location;
+pub(crate) mod location;
 mod network;
 mod policy;
 mod signature;

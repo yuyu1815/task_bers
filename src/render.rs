@@ -739,7 +739,7 @@ impl Bar {
                 },
             ),
             (
-                "アクセシビリティ",
+                self.setup.os.access_name(),
                 "窓の操作・メニューバーとの連携",
                 self.ax,
                 "view",

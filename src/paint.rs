@@ -81,7 +81,38 @@ pub fn font(size: f64, bold: bool) -> Id {
         )
     }
 }
+fn text_style(s: &str, c: Color, size: f64, bold: bool) -> Id {
+    unsafe {
+        let attr: Id = msg_send![class!(NSMutableDictionary), dictionary];
+        let _: () = msg_send![&*attr,setObject:&*color(c),forKey:&*ns("NSColor")];
+        let face: Id = if s.is_ascii() {
+            msg_send![class!(NSFont),systemFontOfSize:size,weight:if bold{0.23f64}else{0.0f64}]
+        } else {
+            font(size, bold)
+        };
+        let _: () = msg_send![&*attr,setObject:&*face,forKey:&*ns("NSFont")];
+        if !s.is_ascii() && !bold && (24.0..=27.0).contains(&size) {
+            let tracking: Id = msg_send![class!(NSNumber),numberWithDouble:-2.65f64];
+            let _: () = msg_send![&*attr,setObject:&*tracking,forKey:&*ns("NSKern")];
+        }
+        attr
+    }
+}
+
 impl Scene {
+    #[cfg(debug_assertions)]
+    pub fn check_text_widths(&self) {
+        for item in &self.0 {
+            if let Paint::Text(frame, text, c, size, _, bold) = item {
+                let style = text_style(text, *c, *size, *bold);
+                let measured: NSSize = unsafe { msg_send![&*ns(text), sizeWithAttributes:&*style] };
+                assert!(
+                    measured.width <= frame.w,
+                    "Truncated {text:?} ({measured:?} in {frame:?})"
+                );
+            }
+        }
+    }
     pub fn background(&mut self, a: Rect, c: Color, opacity: f64) {
         let base = Paint::Background(a, c, opacity);
         if matches!(self.0.first(), Some(Paint::Background(..))) {
@@ -655,20 +686,7 @@ impl Scene {
                         if a.w < 1. || a.h < 1. {
                             continue;
                         }
-                        let attr: Id = msg_send![class!(NSMutableDictionary), dictionary];
-                        let _: () = msg_send![&*attr,setObject:&*color(*c),forKey:&*ns("NSColor")];
-                        let face: Id = if s.is_ascii() {
-                            msg_send![class!(NSFont),systemFontOfSize:*size,weight:if *bold{0.23f64}else{0.0f64}]
-                        } else {
-                            font(*size, *bold)
-                        };
-                        let _: () = msg_send![&*attr,setObject:&*face,forKey:&*ns("NSFont")];
-                        if !s.is_ascii() && !*bold && (24.0..=27.0).contains(size) {
-                            let tracking: Id =
-                                msg_send![class!(NSNumber),numberWithDouble:-2.65f64];
-                            let _: () =
-                                msg_send![&*attr,setObject:&*tracking,forKey:&*ns("NSKern")];
-                        }
+                        let attr = text_style(s, *c, *size, *bold);
                         let text = ns(&s.replace(['\n', '\r'], " "));
                         let sz: NSSize = msg_send![&*text,sizeWithAttributes:&*attr];
                         let x = if *center {

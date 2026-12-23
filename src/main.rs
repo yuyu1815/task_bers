@@ -1,4 +1,5 @@
 mod brightness;
+mod dock;
 mod keys;
 mod mac;
 mod menu;
@@ -78,7 +79,7 @@ fn main() {
             for (name, allowed) in [
                 ("入力監視", keys::input_access()),
                 ("アクセシビリティ", windows::trusted()),
-                ("画面収録", windows::screen_access()),
+                ("画面収録", windows::screen_preflight()),
             ] {
                 println!(
                     "{}  {name}",

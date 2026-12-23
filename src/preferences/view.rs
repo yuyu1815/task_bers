@@ -1,5 +1,8 @@
 use super::*;
 use crate::paint::{BLUE, Scene, WHITE};
+use crate::panel::Node;
+mod steps;
+use steps::{StepLayout, clipped};
 const INK: u32 = 0x141414;
 const GRAY: u32 = 0x555555;
 const LINK: u32 = 0x006fc6;
@@ -23,9 +26,11 @@ fn wrap(text: &str, width: f64) -> Vec<String> {
     lines.push(s);
     lines
 }
-fn height(r: &Row, w: f64) -> f64 {
+fn height(r: &Row, w: f64, room: f64) -> f64 {
     let n = wrap(&r.title, w).len().saturating_sub(1) as f64;
     match r.kind {
+        Kind::Hidden => 0.,
+        Kind::Step(ref step) => StepLayout::new(r, step, w, room).height,
         Kind::Section => 62.,
         Kind::Indicator { .. } => 60.,
         Kind::Text | Kind::Link(_) => 36. + 20. * n,
@@ -69,17 +74,25 @@ impl Preferences {
         }
     }
     fn body_x(&self) -> f64 {
-        if self.narrow() || self.page.detail() || self.home() {
+        if self.page == Page::Setup {
+            ((self.panel.frame.w - 736.) / 2.).floor().max(26.)
+        } else if self.narrow() || self.page.detail() || self.home() {
             24.
         } else {
             344.
         }
     }
     fn body_width(&self) -> f64 {
+        if self.page == Page::Setup {
+            return self.panel.frame.w - self.body_x() * 2.;
+        }
         (self.panel.frame.w - self.body_x() - 30.).min(650.)
     }
+    fn body_bottom(&self) -> f64 {
+        self.panel.frame.h - if self.page == Page::Setup { 62. } else { 0. }
+    }
     pub(super) fn thumb(&self) -> (Rect, f64) {
-        let h = (self.panel.frame.h - 108.).max(1.);
+        let h = (self.body_bottom() - 108.).max(1.);
         let len = (h * h / (self.max_scroll + h)).max(34.);
         let travel = (h - len).max(0.);
         let y = 100. + travel * self.scroll / self.max_scroll.max(1.);
@@ -92,11 +105,11 @@ impl Preferences {
                 .rows
                 .iter()
                 .take(index)
-                .map(|row| height(row, w))
+                .map(|row| height(row, w, self.body_bottom() - TOP))
                 .sum::<f64>()
     }
     pub(super) fn ensure_focus(&mut self, _b: &Bar, t: Target) {
-        let h = self.panel.frame.h;
+        let h = self.body_bottom();
         if let Target::Page(page) = t {
             if self.home() || self.page.detail() || page == Page::Home {
                 return;
@@ -106,7 +119,7 @@ impl Preferences {
             return;
         }
         let index = match t {
-            Target::Item(i) => Some(i),
+            Target::Item(i) | Target::Action(i, _) => Some(i),
             Target::Up(j) | Target::Down(j) | Target::Remove(j) => self
                 .rows
                 .iter()
@@ -114,8 +127,19 @@ impl Preferences {
             _ => None,
         };
         if let Some(i) = index {
-            let top = self.row_top(i);
-            let bottom = top + height(&self.rows[i], self.body_width());
+            let mut top = self.row_top(i);
+            let mut bottom = top + height(&self.rows[i], self.body_width(), h - TOP);
+            if let Kind::Step(ref step) = self.rows[i].kind
+                && bottom - top > h - START - 6.
+            {
+                let layout = StepLayout::new(&self.rows[i], step, self.body_width(), h - TOP);
+                if let Target::Action(_, j) = t {
+                    top += layout.buttons[j].y;
+                    bottom = top + 32.;
+                } else {
+                    bottom = top + layout.header;
+                }
+            }
             self.scroll = self.scroll.max(bottom - h + 6.).min(top - START).max(0.);
         }
     }
@@ -124,6 +148,9 @@ impl Preferences {
             return false;
         }
         self.targets.push((t, b));
+        if self.page == Page::Setup {
+            self.setup_control(t, b);
+        }
         if self.focus == Some(t) {
             s.border(b, INK, 1.);
         }
@@ -134,6 +161,7 @@ impl Preferences {
             return;
         }
         self.targets.clear();
+        self.reading.clear();
         let (w, h) = (self.panel.frame.w, self.panel.frame.h);
         let mut s = Scene::default();
         s.fill(r(0., 0., w, h), WHITE);
@@ -143,7 +171,10 @@ impl Preferences {
         if self.home() {
             self.home_page(&mut s, w, h);
         } else {
-            self.body(&mut s, b, w, h);
+            self.body(&mut s, b, w, self.body_bottom());
+            if self.page == Page::Setup {
+                self.setup_footer(&mut s, b, h);
+            }
             if self.side_width() > 0. {
                 // The compact pane is modal to the contents behind it.
                 if self.narrow() {
@@ -163,6 +194,13 @@ impl Preferences {
             self.show_choices(&mut s, h);
         }
         s.border(r(0., 0., w, h), 0x888888, 1.);
+        self.reading.sort_by(|a, b| {
+            a.frame
+                .y
+                .total_cmp(&b.frame.y)
+                .then(a.frame.x.total_cmp(&b.frame.x))
+        });
+        self.panel.accessibility(&self.reading, self.focus);
         self.panel.update(s);
     }
     fn header(&mut self, s: &mut Scene, w: f64) {
@@ -341,7 +379,7 @@ impl Preferences {
                 s.fill(t, 0xe9e9e9);
             }
             s.glyph("home", t.center(18., 18.), INK);
-            60.
+            x.max(60.)
         } else if self.narrow() {
             56.
         } else {
@@ -352,23 +390,50 @@ impl Preferences {
         } else {
             27.
         };
-        s.text(r(tx, 45., w - tx - 12., 49.), title, INK, size);
+        let heading = r(tx, 45., w - tx - 12., 49.);
+        s.text(heading, title, INK, size);
+        if self.page == Page::Setup {
+            self.reading.push(Node::heading(title, heading));
+        }
         self.max_scroll = (self.row_top(self.rows.len()) + 28. - h).max(0.);
         self.scroll = self.scroll.clamp(0., self.max_scroll);
         s.clip(r(0., TOP, w, (h - TOP).max(1.)));
         let mut y = START - self.scroll.round();
         for i in 0..self.rows.len() {
-            let h0 = height(&self.rows[i], width);
+            let h0 = height(&self.rows[i], width, h - TOP);
             if y >= h {
                 break;
             }
-            if y + h0 > TOP {
+            if h0 > 0. && y + h0 > TOP {
                 let row = self.rows[i].clone();
+                if self.page == Page::Setup
+                    && matches!(row.kind, Kind::Text | Kind::Section)
+                    && (y < TOP - 1. || y + h0 - 8. > h)
+                {
+                    y += h0;
+                    continue;
+                }
                 let fg = if row.disabled { 0x858585 } else { INK };
                 let target = Target::Item(i);
                 let over = self.hot == Some(target);
                 let a = r(x, y, width, h0);
+                if self.page == Page::Setup {
+                    let visible = clipped(a, h);
+                    match row.kind {
+                        Kind::Section => self.reading.push(Node::heading(&row.title, visible)),
+                        Kind::Text => self.reading.push(Node::text(&row.title, visible)),
+                        Kind::Switch(..) if row.disabled => self
+                            .reading
+                            .push(Node::text("自動更新は利用できません", visible)),
+                        _ => (),
+                    }
+                }
                 let control = match row.kind {
+                    Kind::Hidden => None,
+                    Kind::Step(ref step) => {
+                        self.draw_step(s, i, &row, step, a);
+                        None
+                    }
                     Kind::Section => {
                         s.text(a.at(0., 15., width, 38.), row.title, INK, 20.);
                         None

@@ -9,6 +9,7 @@ pub use area::WorkArea;
 pub use catalog::{for_apps, list};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSSize, NSString};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashMap, ffi::c_void, ptr::null};
 pub use thumbnail::{CaptureError, capture, peek};
 
@@ -44,8 +45,40 @@ unsafe extern "C" {}
 pub fn trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
-pub fn screen_access() -> bool {
+pub fn screen_preflight() -> bool {
     unsafe { CGPreflightScreenCaptureAccess() }
+}
+// The same check guards UI state and ScreenCaptureKit's asynchronous callbacks.
+// A stale preflight must not undo an explicit denial from a capture request.
+static DENIED: AtomicBool = AtomicBool::new(false);
+pub fn capture_denied() {
+    DENIED.store(true, Ordering::Relaxed);
+}
+pub fn screen_access() -> bool {
+    let preflight = screen_preflight();
+    let denied = DENIED.load(Ordering::Relaxed);
+    let titles_visible = (!preflight || denied) && foreign_title_visible();
+    if titles_visible {
+        DENIED.store(false, Ordering::Relaxed);
+    }
+    tenbar::setup::screen_granted(preflight, titles_visible, denied)
+}
+fn foreign_title_visible() -> bool {
+    // Look only for the presence of a name. Never copy or log its contents.
+    let Some(list) = (unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(16, 0)) }) else {
+        return false;
+    };
+    let own = std::process::id() as i32;
+    array(&list).iter().any(|window| {
+        let pid = number(window, "kCGWindowOwnerPID") as i32;
+        pid > 0
+            && pid != own
+            && number(window, "kCGWindowLayer") == 0.
+            && get(window, "kCGWindowName").is_some_and(|name| {
+                let len: usize = unsafe { msg_send![&*name, length] };
+                len > 0
+            })
+    })
 }
 pub fn request_screen() {
     unsafe {

@@ -1,9 +1,11 @@
+mod accessibility;
 use crate::{
     Event, Pointer, dispatch,
     mac::{Id, ns, rect},
     paint::{self, Scene},
     preferences::Input as PrefInput,
 };
+pub(crate) use accessibility::Node;
 use objc2::{
     DefinedClass, MainThreadOnly, class, define_class, msg_send,
     rc::{Allocated, Retained},
@@ -20,6 +22,7 @@ struct Surface {
     popup: bool,
     child: bool,
     scene: RefCell<Scene>,
+    ax: accessibility::Tree,
     translucent: Cell<bool>,
     grip: Cell<[Option<Rect>; 2]>,
 }
@@ -29,6 +32,26 @@ define_class!(
     #[ivars=Surface]
     struct Canvas;
     impl Canvas {
+        #[unsafe(method_id(accessibilityChildren))]
+        fn children(&self) -> Option<Id> {
+            self.ivars().ax.children().or_else(|| unsafe { msg_send![super(self), accessibilityChildren] })
+        }
+        #[unsafe(method(isAccessibilityElement))]
+        fn accessible(&self) -> bool {
+            self.ivars().ax.children().is_some() || unsafe { msg_send![super(self), isAccessibilityElement] }
+        }
+        #[unsafe(method_id(accessibilityRole))]
+        fn role(&self) -> Option<Retained<NSString>> {
+            if self.ivars().ax.children().is_some() {
+                Some(ns("AXGroup"))
+            } else {
+                unsafe { msg_send![super(self), accessibilityRole] }
+            }
+        }
+        #[unsafe(method_id(accessibilityFocusedUIElement))]
+        fn focused(&self) -> Option<Id> {
+            self.ivars().ax.focused().or_else(|| unsafe { msg_send![super(self), accessibilityFocusedUIElement] })
+        }
         #[unsafe(method(isFlipped))]
         fn flipped(&self)->bool{true}
         #[unsafe(method(resetCursorRects))]
@@ -109,6 +132,11 @@ define_class!(
             let mods=e.modifierFlags().bits() & 0x1e0000;
             let code=if e.keyCode()==48 && mods & (1<<17)!=0 {tenbar::launcher::BACK_TAB}else{e.keyCode()};
             if self.ivars().preferences {
+                // Holding Enter/Space while a setup button changes must not
+                // also open Settings or trigger the following permission.
+                if matches!(code,36|76|49) && e.isARepeat() && self.ivars().ax.children().is_some() {
+                    return;
+                }
                 dispatch(Event::Preferences(PrefInput::Key(code)))
             } else if !self.ivars().popup && matches!(code,36|76) && mods == (1<<20 | 1<<19) {
                 // Local to a focused bar. Never register another global hotkey.
@@ -292,7 +320,7 @@ impl Panel {
             let _: () = msg_send![&*win,setOpaque:true];
             let _: () = msg_send![&*win,setBackgroundColor:&*paint::color(0x222222)];
             let _: () = msg_send![&*win,setTitle:&*ns(if preferences {"TenBar 設定"}else if popup {"TenBar Menu"}else{"TenBar"})];
-            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{preferences,popup,child,scene:RefCell::default(),translucent:Cell::new(false),grip:Cell::new([None,None])})),initWithFrame:rect(frame)];
+            let view: Retained<Canvas> = msg_send![super(Canvas::alloc(mtm).set_ivars(Surface{preferences,popup,child,scene:RefCell::default(),ax:Default::default(),translucent:Cell::new(false),grip:Cell::new([None,None])})),initWithFrame:rect(frame)];
             let _: () = msg_send![&*win,setContentView:&*view];
             // Wake immediately on entry. No global mouse-move monitor.
             let raw: Allocated<AnyObject> = msg_send![class!(NSTrackingArea), alloc];
@@ -547,6 +575,9 @@ impl Panel {
         }
     }
     pub fn hide(&self) {
+        if self.view.ivars().preferences {
+            self.accessibility(&[], None);
+        }
         self.view.ivars().scene.replace(Scene::default());
         unsafe {
             let _: () = msg_send![&*self.win,orderOut:std::ptr::null::<AnyObject>()];

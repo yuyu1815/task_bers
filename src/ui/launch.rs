@@ -1076,7 +1076,7 @@ impl Bar {
 fn best_text(t: &Theme, light: bool, selected: bool) -> u32 {
     if light && selected { 0x003657 } else { t.fg }
 }
-fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 25] {
+fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 26] {
     use crate::preferences::Page;
     use Category::{Places, Settings};
     [
@@ -1128,6 +1128,13 @@ fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 25
             "tenbar settings ホーム 個人用設定",
             "settings",
             Hit::Preferences(Page::Home),
+        ),
+        (
+            Settings,
+            "はじめの設定",
+            "初期設定 権限 許可 Dock setup",
+            "settings",
+            Hit::Preferences(Page::Setup),
         ),
         (
             Settings,

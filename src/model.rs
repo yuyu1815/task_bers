@@ -82,9 +82,25 @@ impl Shortcut {
         }
     }
 }
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Setup {
+    pub seen: u16,
+    pub open: bool,
+    pub had_accessibility: bool,
+    pub had_capture: bool,
+    pub skipped_accessibility: bool,
+    pub skipped_capture: bool,
+    pub skipped_dock: bool,
+    // Store CoreDock's numbers so an unknown future value never invalidates Config.
+    pub dock_before: Option<u8>,
+    pub dock_after: Option<u8>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
+    pub setup: Setup,
     pub auto_update: bool,
     pub pins: Vec<String>,
     pub tray: Vec<crate::tray::Entry>,
@@ -143,6 +159,7 @@ impl Default for Config {
                 .filter(|p| Path::new(p).exists()),
         );
         Self {
+            setup: Setup::default(),
             auto_update: true,
             pins,
             tray: crate::tray::defaults(),

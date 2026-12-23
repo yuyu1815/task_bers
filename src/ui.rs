@@ -4,6 +4,7 @@ mod launch;
 mod mixer;
 mod peek;
 mod previews;
+pub(crate) mod setup;
 #[cfg(debug_assertions)]
 mod shots;
 mod tiles;
@@ -195,6 +196,7 @@ fn ordinary_auto_hide_waits_then_reveals_at_the_edge() {
 pub struct Bar {
     pub config: Config,
     pub updates: Updates,
+    pub(crate) setup: setup::State,
     pub preferences: Option<Box<crate::preferences::Preferences>>,
     // Present while the window exists, including when minimized. Cache
     // focus separately since Preferences is borrowed during layout changes.
@@ -300,7 +302,10 @@ impl Bar {
         let mut bar = Panel::new(false);
         bar.set(layout::frame(&config, screen, false));
         let cells = layout::items(&config, bar.frame, apps.len());
+        let ax = !demo && windows::trusted();
+        let capture = !demo && windows::screen_access();
         Self {
+            setup: setup::State::new(demo, ax, capture, &config.setup, &store),
             config,
             updates: Updates::default(),
             preferences: None,
@@ -344,8 +349,8 @@ impl Bar {
             menu_commands: vec![],
             menu: Default::default(),
             have_keys: false,
-            ax: !demo && windows::trusted(),
-            capture: !demo && windows::screen_access(),
+            ax,
+            capture,
             login: if demo { 0 } else { mac::login_status() },
             current_output: None,
             can_mute: demo,
@@ -633,12 +638,7 @@ impl Bar {
             Fly::Jump => self.menu.size(self.screen.h),
             Fly::Calendar => (360., 456.),
             Fly::Actions => {
-                if !self.demo {
-                    self.login = mac::login_status();
-                    self.capture = windows::screen_access();
-                    self.ax = windows::trusted();
-                    self.have_keys = keys::refresh(self.config.win_key);
-                }
+                self.refresh_permissions();
                 (396., self.screen.h)
             }
             Fly::Network => self.prepare_wifi(),
@@ -722,6 +722,9 @@ impl Bar {
     }
     fn desktop(&mut self) {
         self.dismiss();
+        if self.demo {
+            return;
+        }
         if self.peeking {
             self.peeking = false;
             return;
@@ -853,7 +856,7 @@ impl Bar {
             && !new
             && !cycle;
         self.dismiss();
-        if close_group {
+        if self.demo || close_group {
             return;
         }
         if !cycle {
@@ -907,6 +910,9 @@ impl Bar {
         }
     }
     fn raise(&mut self, card: &Card) {
+        if self.demo {
+            return;
+        }
         if !mac::activate(&card.app) {
             self.message("アプリを開けませんでした");
         } else if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref())
@@ -1079,7 +1085,7 @@ impl Bar {
                 let delay = if self.hidden && !self.covered {
                     0.08f64
                 } else if idle {
-                    0.46
+                    self.setup.idle_delay(self.setup_open())
                 } else {
                     0.04
                 };
@@ -1287,36 +1293,12 @@ impl Bar {
             }
             self.poll_mixer();
         }
-        if self.check_permissions.elapsed().as_secs() >= 3 {
+        if self.check_permissions.elapsed().as_secs() >= if self.setup_open() { 1 } else { 3 } {
             self.check_permissions = now;
             self.bar
                 .material(self.config.light, self.config.transparent);
             self.update_screen(false);
-            let before = (self.ax, self.capture, self.have_keys, self.login);
-            let trusted = windows::trusted();
-            if self.ax && !trusted {
-                // No more AX calls, even for a previously adjusted window.
-                self.work_area = Default::default();
-                self.extra_links = Default::default();
-                for e in &mut self.config.tray {
-                    if let tenbar::tray::Source::Extra { binding, .. } = &mut e.source {
-                        *binding = 0;
-                    }
-                }
-            }
-            self.ax = trusted;
-            let access = windows::screen_access();
-            if self.capture && !access && matches!(self.fly, Fly::Preview | Fly::View) {
-                self.dismiss();
-            }
-            self.capture = access;
-            self.have_keys = keys::refresh(self.config.win_key);
-            if self.fly == Fly::Actions || self.preferences_open() {
-                self.login = mac::login_status();
-                if before != (self.ax, self.capture, self.have_keys, self.login) {
-                    self.refresh_preferences();
-                }
-            }
+            self.refresh_permissions();
             if self.fly == Fly::Actions {
                 self.draw_popup()
             }
@@ -1663,6 +1645,9 @@ impl Bar {
             }
             Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path) => {
                 self.dismiss();
+                if self.demo {
+                    return;
+                }
                 let app = self.running.iter().find(|a| a.path == path);
                 let ok = if !new && let Some(app) = app {
                     mac::activate(app)
@@ -1679,7 +1664,9 @@ impl Bar {
                     self.raise(&c)
                 }
             }
-            Hit::PreviewSetup(_) => self.show_preferences(crate::preferences::Page::Preview),
+            Hit::PreviewSetup(_) | Hit::Access | Hit::Capture | Hit::Input => {
+                self.permission_link(hit)
+            }
             Hit::Close(i) => {
                 let Some(c) = self.cards.get(i).cloned() else {
                     return;
@@ -1745,43 +1732,19 @@ impl Bar {
             Hit::Mute => self.set_volume(None),
             Hit::Outputs => self.output_menu(),
             Hit::Menu(index) => self.menu_click(index),
-            Hit::Input => {
-                self.dismiss();
-                if !keys::input_access() {
-                    keys::request_access();
-                }
-                mac::open_url(crate::menu::INPUT_URL);
-            }
             Hit::Help => {
                 self.dismiss();
-                if !mac::guide() {
+                if !self.demo && !mac::guide() {
                     self.message("操作ガイドを開けませんでした")
                 }
             }
-            Hit::Access => {
-                if !self.ax {
-                    windows::request_access()
-                }
-                self.dismiss();
-                mac::open_url(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-                );
-            }
-            Hit::Capture => {
-                self.dismiss();
-                if !windows::screen_access() {
-                    windows::request_screen()
-                }
-                mac::open_url(
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-                );
-            }
             Hit::Login => {
                 self.dismiss();
-                if !mac::toggle_login() {
+                if !self.demo && !mac::toggle_login() {
                     self.message("ログイン項目を登録できませんでした")
                 }
             }
+            Hit::Quit if self.demo => (),
             Hit::Quit => self.quit(),
             Hit::Dismiss => self.dismiss(),
             Hit::Start => self.start(),
@@ -1792,7 +1755,7 @@ impl Bar {
             }
             Hit::Place(name) => {
                 self.dismiss();
-                if !mac::place(name) {
+                if !self.demo && !mac::place(name) {
                     self.message("フォルダーを開けませんでした")
                 }
             }
@@ -2184,6 +2147,7 @@ impl Bar {
             Event::Tick => {
                 self.tick();
                 self.check_extras();
+                self.poll_setup(Instant::now());
                 self.poll_update();
             }
             Event::Key(k) => self.key(k),

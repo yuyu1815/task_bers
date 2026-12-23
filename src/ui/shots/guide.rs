@@ -88,27 +88,22 @@ fn maximized(bar: &mut Bar) {
 }
 
 fn preview_setup() {
-    let page = r(0., 0., 1060., 292.);
+    let page = r(0., 0., 1200., 292.);
     let mut s = Scene::default();
     s.fill(page, PAPER);
     for (x, n, label) in [
         (24., "1", "画像が出ないとき"),
-        (270., "2", "Mac で TenBar を許可"),
-        (617., "3", "バーのアイコンに合わせる"),
+        (270., "2", "「続ける」を押して Mac で設定"),
+        (757., "3", "バーのアイコンに合わせる"),
     ] {
         caption(&mut s, x, 22., n, label);
     }
     s.image(r(24., 76., 208., 154.), shot("preview"));
     s.border(r(34., 195., 188., 25.), GOLD, 2.);
-    s.detail(
-        270.,
-        76.,
-        r(327., 401., 309., 154.),
-        shot("test-preview-page"),
-    );
-    s.border(r(280., 127., 224., 37.), GOLD, 2.);
-    s.image(r(617., 64., 419., 178.), shot("hover"));
-    for x in [240., 587.] {
+    s.detail(270., 89., r(132., 193., 449., 127.), shot("setup-capture"));
+    s.border(r(309., 165., 98., 38.), GOLD, 2.);
+    s.image(r(757., 64., 419., 178.), shot("hover"));
+    for x in [240., 727.] {
         s.glyph("right", r(x, 140., 22., 22.), BLUE);
     }
     s.text(
@@ -120,8 +115,30 @@ fn preview_setup() {
     save("preview-help", s, page);
 }
 
+fn setup_flow() {
+    let page = r(0., 0., 1200., 390.);
+    let mut s = Scene::default();
+    s.fill(page, PAPER);
+    caption(&mut s, 24., 22., "1", "必要な許可を一つずつ選ぶ");
+    s.detail(24., 74., r(14., 98., 508., 233.), shot("setup-compact"));
+    s.border(r(75., 199., 98., 38.), GOLD, 2.);
+    s.glyph("right", r(535., 178., 20., 20.), BLUE);
+    caption(&mut s, 564., 22., "2", "Dock と重なるときだけ移動");
+    s.detail(564., 72., r(132., 239., 612., 247.), shot("setup-dock"));
+    s.border(r(603., 268., 153., 38.), GOLD, 2.);
+    s.fill(r(0., 336., 1200., 54.), 0x113552);
+    s.center(
+        r(0., 336., 1200., 54.),
+        "開き直す　　Ctrl ＋ Esc　→　初期設定　→　Enter",
+        WHITE,
+        19.,
+    );
+    save("setup-flow", s, page);
+}
+
 pub(super) fn render(bar: &mut Bar) {
     preview_setup();
+    setup_flow();
     bar.config = Config::default();
     maximized(bar);
     let page = r(0., 0., 1200., 1030.);
