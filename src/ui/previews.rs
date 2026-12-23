@@ -277,6 +277,9 @@ impl Bar {
     }
 
     pub(super) fn capture_denied(&mut self) {
+        if !self.demo {
+            windows::capture_denied();
+        }
         self.capture = false;
         self.dismiss();
         self.refresh_preferences();

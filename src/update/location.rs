@@ -55,17 +55,46 @@ unsafe extern "C" {
     fn _NSGetExecutablePath(buf: *mut libc::c_char, size: *mut u32) -> libc::c_int;
 }
 
+// Only a transient or read-only volume should block the permission tour.
+// A managed installation may run normally even when the updater cannot write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    Translocated,
+    ReadOnly,
+    UpdateOnly(&'static str),
+}
+impl From<&'static str> for Problem {
+    fn from(reason: &'static str) -> Self {
+        Self::UpdateOnly(reason)
+    }
+}
+impl Problem {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Translocated => {
+                "macOS がアプリを隔離した場所で実行しています（App Translocation）"
+            }
+            Self::ReadOnly => "インストール先は読み取り専用です",
+            Self::UpdateOnly(reason) => reason,
+        }
+    }
+}
+
+pub fn running() -> Result<PathBuf> {
+    inspect().map_err(Problem::message)
+}
+
 // Inspect the launch spelling too. Canonicalizing first would hide a linked
 // .app or Applications directory. _NSGetExecutablePath is the dyld public API.
-pub fn running() -> Result<PathBuf> {
+pub fn inspect() -> std::result::Result<PathBuf, Problem> {
     let mut size = 0;
     unsafe { _NSGetExecutablePath(std::ptr::null_mut(), &mut size) };
     if size == 0 || size > 65536 {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     let mut path = vec![0u8; size as usize];
     if unsafe { _NSGetExecutablePath(path.as_mut_ptr().cast(), &mut size) } != 0 {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     let path = std::ffi::CStr::from_bytes_until_nul(&path).map_err(|_| INVALID)?;
     let exe = PathBuf::from(OsString::from_vec(path.to_bytes().to_vec()));
@@ -75,47 +104,47 @@ pub fn running() -> Result<PathBuf> {
         if original.is_absolute() && original != exe {
             no_links(original)?;
             if original.canonicalize().ok() != exe.canonicalize().ok() {
-                return Err(CHANGED);
+                return Err(CHANGED.into());
             }
         }
     }
     Ok(app)
 }
 
-pub fn destination(exe: &Path) -> Result<PathBuf> {
+pub fn destination(exe: &Path) -> std::result::Result<PathBuf, Problem> {
     for part in exe.iter() {
         let bytes = part.as_bytes();
         if bytes.eq_ignore_ascii_case(b"AppTranslocation") {
-            return Err("macOS がアプリを隔離した場所で実行しています（App Translocation）");
+            return Err(Problem::Translocated);
         }
         if bytes.eq_ignore_ascii_case(b"target") || bytes.eq_ignore_ascii_case(b"dist") {
-            return Err(DEV);
+            return Err(DEV.into());
         }
     }
     let app = exe.ancestors().nth(3).ok_or(INVALID)?;
     if !app.ends_with(NAME) || app.join(EXECUTABLE) != exe {
-        return Err(INVALID);
+        return Err(INVALID.into());
     }
     no_links(exe)?;
     let parent = app.parent().ok_or(INVALID)?;
     let folder = directory(parent)?;
     let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::fstatfs(folder.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
-        return Err(NO_WRITE);
+        return Err(NO_WRITE.into());
     }
     if unsafe { stats.assume_init() }.f_flags & libc::MNT_RDONLY as u32 != 0 {
-        return Err("インストール先は読み取り専用です");
+        return Err(Problem::ReadOnly);
     }
     for path in [parent, app] {
         let c = CString::new(path.as_os_str().as_bytes()).map_err(|_| INVALID)?;
         if unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
-            return Err(NO_WRITE);
+            return Err(NO_WRITE.into());
         }
     }
     if folder.metadata().map_err(|_| NO_WRITE)?.dev()
         != fs::metadata(app).map_err(|_| NO_WRITE)?.dev()
     {
-        return Err("アプリと親フォルダのボリュームが異なります");
+        return Err("アプリと親フォルダのボリュームが異なります".into());
     }
     Ok(app.to_owned())
 }
@@ -171,18 +200,18 @@ mod tests {
             "/x/target/release/tenbar",
             "/x/DIST/TenBar.app/Contents/MacOS/TenBar",
         ] {
-            assert_eq!(destination(Path::new(path)), Err(DEV));
+            assert_eq!(destination(Path::new(path)), Err(DEV.into()));
         }
         assert!(
             destination(Path::new(
                 "/x/AppTranslocation/a/TenBar.app/Contents/MacOS/TenBar"
             ))
             .unwrap_err()
-            .contains("App Translocation")
+                == Problem::Translocated
         );
         assert_eq!(
             destination(Path::new("/a/Other.app/Contents/MacOS/TenBar")),
-            Err(INVALID)
+            Err(INVALID.into())
         );
     }
 }

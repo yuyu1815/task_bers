@@ -1,7 +1,9 @@
 //! Exercise the same views and event handlers as the live Settings window.
 //! Only the fixture model is mutated. No applications or permissions are opened.
 use super::*;
+mod setup_checks;
 pub(crate) fn run(time: tenbar::calendar::Date) {
+    setup_checks::run();
     let mut bar = Bar::new(std::path::PathBuf::new(), true);
     bar.time = time;
     bar.screen = r(0., 0., 1200., 800.);
@@ -26,6 +28,9 @@ pub(crate) fn run(time: tenbar::calendar::Date) {
     ] {
         p.visit(&bar, page, false);
         p.panel.snapshot(&format!("target/shots/{name}.png"));
+        if page == Page::Access {
+            p.panel.snapshot("target/shots/setup-access.png");
+        }
         if page == Page::Area {
             settings_path(menu.clone(), p.panel.illustration());
         }
@@ -326,6 +331,7 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
             super::Page::Icons,
             super::Page::System,
             super::Page::Extras,
+            super::Page::Setup,
         ]) {
             p.visit(bar, page, false);
             for end in [false, true] {
@@ -404,6 +410,13 @@ fn check_links(p: &mut Preferences, bar: &mut Bar) {
             click(p, bar, Target::Item(pending));
             assert_eq!(bar.config.tray[i].source.binding(), 53);
             assert!(!bar.config.tray[i].visible);
+            // A menu-bar action can see a revoked grant before the timer.
+            bar.observe_access(false);
+            assert_eq!(bar.config.tray[i].source.binding(), 0);
+            bar.observe_access(true);
+            p.refresh(bar);
+            click(p, bar, Target::Item(pending));
+            assert_eq!(bar.config.tray[i].source.binding(), 53);
         }
         let remove = find(p).unwrap();
         click(p, bar, Target::Item(remove));

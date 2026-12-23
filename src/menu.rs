@@ -21,8 +21,13 @@ pub const BT_URL: &str = "x-apple.systempreferences:com.apple.BluetoothSettings"
 pub const NOTIFY_URL: &str = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 pub const ACCOUNT_URL: &str = "x-apple.systempreferences:com.apple.Users-Groups-Settings.extension";
 pub const SYSTEM_URL: &str = "x-apple.systempreferences:";
+pub const ACCESS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+pub const CAPTURE_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 pub const INPUT_URL: &str =
-    "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
+    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ListenEvent";
+pub const DOCK_URL: &str = "x-apple.systempreferences:com.apple.Desktop-Settings.extension?Dock";
 
 #[derive(Clone)]
 pub enum Command {
@@ -597,6 +602,7 @@ impl Bar {
         }
         if k == Fit
             && !*flag
+            && !self.demo
             && !mac::confirm(
                 "最大化した窓を調整しますか？",
                 "バーに重なる手前の最大化した窓を縮めます。手で移動した窓やフルスクリーンは対象外です。自動非表示の間は調整しません。",
@@ -616,13 +622,18 @@ impl Bar {
         use Command::*;
         match command {
             None => return,
+            Terminate(..) | Minimize(..) | Focus(..) | HideOthers | Language(..) | Chord(..)
+                if self.demo =>
+            {
+                return;
+            }
             Edge(e) => self.config.edge = e,
             Display(id) => self.config.display = id,
             BarRows(n) => self.config.bar_rows = n,
             VerticalWidth(w) => self.config.vertical_width = w,
             Win(w) => {
                 self.config.win_key = w;
-                self.have_keys = keys::listen(w)
+                self.have_keys = !self.demo && keys::listen(w)
             }
             Delay(n) => self.config.delay_ms = n,
             Search(s) => self.config.search = s,

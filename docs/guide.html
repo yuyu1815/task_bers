@@ -16,7 +16,7 @@ header{justify-content:space-between;margin-bottom:12px}
 .mark i{background:#0877cc}
 h1{font-size:16px;letter-spacing:.4px;margin:0 0 0 10px;font-weight:550;color:#435a70}
 .demo{font-size:12px;letter-spacing:.5px;color:var(--muted)}
-.groups{display:grid;grid-template-columns:repeat(7,1fr);background:#1f3b54;color:#d5e7f5}
+.groups{display:grid;grid-template-columns:repeat(8,1fr);background:#1f3b54;color:#d5e7f5}
 .groups button{padding:9px 6px;font-weight:590;border-bottom:3px solid transparent}
 .groups button[aria-pressed=true]{color:white;background:#006ebd;border-color:#47b7fe}
 .groups button:hover{background:#005c9d}
@@ -66,7 +66,7 @@ main{padding-top:10px;padding-bottom:0}footer{display:none}header{margin-bottom:
 .explain{padding-block:17px}li{margin:7px 0;line-height:1.62}
 }
 @media(min-width:861px) and (max-width:1080px){
-main{padding-inline:14px}.stage{grid-template-columns:minmax(0,55%) minmax(0,45%)}
+main{padding-inline:14px}.groups button{font-size:13px;padding-inline:4px}.stage{grid-template-columns:minmax(0,55%) minmax(0,45%)}
 .explain{padding:14px 20px}li{font-size:14px}h2{margin-block:7px 12px}.keys{margin-bottom:2px}
 }
 @media(min-width:861px) and (max-height:720px){
@@ -75,7 +75,7 @@ h2{margin-block:5px 8px;font-size:23px}li{margin:6px 0;font-size:14px}.note{marg
 .screen{--room:clamp(295px,calc(100vh - 253px),460px)}
 }
 @media(max-width:860px){
-main{padding:16px 12px}.demo{display:none}.stage{grid-template-columns:1fr}.screen{--room:380px;min-height:235px;padding:25px 12px 32px}.groups button{font-size:12px}.groups{grid-template-columns:repeat(4,minmax(0,1fr))}.groups button{padding-inline:1px}.groups button:last-child{grid-column:span 2}.explain{padding:22px}.shot{max-width:100%}h1{font-size:12px}nav{display:grid;grid-template-columns:repeat(3,1fr);font-size:12px}
+main{padding:16px 12px}.demo{display:none}.stage{grid-template-columns:1fr}.screen{--room:380px;min-height:235px;padding:25px 12px 32px}.groups button{font-size:12px}.groups{grid-template-columns:repeat(4,minmax(0,1fr))}.groups button{padding-inline:1px}.explain{padding:22px}.shot{max-width:100%}h1{font-size:12px}nav{display:grid;grid-template-columns:repeat(3,1fr);font-size:12px}
 nav button{padding:8px 0}nav small{display:none}.bar-scroll{max-width:100%;overflow:auto}.bar{min-width:780px}
 
 }
@@ -95,7 +95,7 @@ nav button{padding:8px 0}nav small{display:none}.bar-scroll{max-width:100%;overf
 </main>
 <dialog aria-label="見本を拡大"><button>閉じる　×</button><img alt=""></dialog>
 <script>
-const groups=[['開く・探す',0],['アプリの操作',5],['配置・切り替え',10],['右端の操作',15],['設定',20],['通知領域',25],['新しい操作',30]];
+const groups=[['開く・探す',0],['アプリの操作',5],['配置・切り替え',10],['右端の操作',15],['設定',20],['通知領域',25],['新しい操作',30],['はじめの設定',36]];
 const sizes={
  'actions':[396,760],
  'alphabet':[648,638],
@@ -119,6 +119,10 @@ const sizes={
  'settings':[298,275],
  'settings-flow':[1000,334],
  'settings-home':[1000,760],
+ 'setup':[1000,760],
+ 'setup-restart':[1000,760],
+ 'setup-dock':[1000,760],
+ 'setup-access':[1000,760],
  'shortcuts':[1000,760],
  'sound':[360,324],
  'start':[648,638],
@@ -135,8 +139,8 @@ const pages=[
 ['左下のロゴを押すか、⌘ を単独で押して離します。','右のタイルをクリックするとアプリが開きます。Tab で一覧、タイル、左の列へ移り、矢印と Enter でも選べます。','もう一度 ⌘ を押すか、Esc で閉じます。'],
 'まず試すなら Ctrl ＋ Esc。下にバーがあるときは、スタートの上端や右端をドラッグして大きさを変えられます。'],
 ['許可','⌘ 単押しを有効にする','actions',[16,93,364,63],['吹き出し','→','Windows キー'],
-['バーの右端にある吹き出しをクリックします。','「Windows キー」を押し、Mac の「入力監視」で TenBar をオンにします。','Mac に求められた場合は TenBar をいったん終了し、開き直します。'],
-'一覧にないときは「＋」からホームの「アプリケーション」にある TenBar.app を選びます。許可する前でも Ctrl ＋ Esc が使えます。'],
+['バーの右端にある吹き出しをクリックします。','「Windows キー」が未許可なら押します。案内の「続ける」か「システム設定を開く」から、入力監視で TenBar をオンにします。','Mac に求められた場合は TenBar をいったん終了し、開き直します。'],
+'アクセシビリティで ⌘ 単押しが使えれば入力監視は不要です。許可する前でも Ctrl ＋ Esc が使えます。'],
 ['検索','「電卓」と入力して起動する','search',[0,668,288,40],['⌘','→','電卓','→','Enter'],
 ['スタートを開いて、そのまま文字を入力します。バーの検索欄からも始められます。','「計算機」「でんたく」「calc」でも見つかります。矢印の ↑ ↓ で候補を選び、Enter を押します。','Tab で検索先を切り替えます。スタートから検索した場合、Esc でスタートに戻れます。'],
 '検索対象はアプリと、用意したフォルダーや設定の項目です。検索履歴は保存しません。'],
@@ -151,7 +155,7 @@ const pages=[
 'ピンの順番は自動保存されます。未固定のアプリ同士を並べ替えた場合は、アプリを終了するまでその順番を保ちます。'],
 ['プレビュー','開いている窓を選ぶ','hover',[4,4,246,170],['アイコンに合わせる','→','約 0.4 秒'],
 ['起動中のアプリには青い下線が付きます。アイコンの上で少し待ちます。','窓の縦横比に合わせて大きさが変わります。見たい窓をクリック。収まらないときは下の矢印で次のページに進めます。','窓が1枚なら、手前のアプリをクリックして最小化、もう一度で復元できます。'],
-'画像が出ないときは「許可の設定へ」→「画面収録を開く」で TenBar を許可します。どの窓か見分けられないときは、アイコンを表示して次の更新でもう一度調べます。'],
+'画像が出ないときは「許可の設定へ」→「続ける」で TenBar を許可します。どの窓か見分けられないときは、アイコンを表示して次の更新でもう一度調べます。'],
 ['拡大表示','窓を切り替える前に見る','peek',[204,586,246,170],['サムネイルに合わせる','→','約 0.4 秒'],
 ['バーのアイコンからサムネイルへポインターを移動します。','少し待つと、その窓が大きく表示されます。待ち時間と拡大表示は「タスク バーの設定」→「プレビュー」で変更できます。','ポインターを外すと消えます。実際に切り替えるにはサムネイルをクリックします。'],
 '一度画像を取得できなくても前の画像を残します。続けて失敗したときや、窓やプレビューを閉じたとき、画面収録の許可を取り消したときは画像を消します。'],
@@ -189,7 +193,7 @@ const pages=[
 ['吹き出しより右にある細い帯を押すと、作業中の窓が隠れます。','もう一度クリックすると元に戻ります。','一時表示は「設定」→「プレビュー」→「タスク バーの端でデスクトップをプレビューする」で有効にします。'],
 '⌘ ＋ D でも使いたい場合は「設定」→「Windows キー」で「デスクトップ」をオンにします。'],
 ['更新と権限','吹き出しで許可を確認する','actions',[16,93,364,191],['右端の吹き出し','→','許可を確認'],
-['入力監視は ⌘ 単押し、アクセシビリティは窓や上部メニューの操作、画面収録は窓の画像に使います。','同じ Mac で更新するときは同じ署名鍵とインストール先を使います。旧署名からの移行時には再許可が必要な場合があります。','ソースからビルドした場合は ./build status でも現在の許可と署名の一致を確認できます。'],
+['未許可の行を押すと「はじめの設定」でその項目が開きます。許可済みの行からは Mac の設定を確認できます。','同じ Mac で更新するときは同じ署名鍵とインストール先を使います。旧署名からの移行時には再許可が必要な場合があります。','ソースからビルドした場合は ./build status でも現在の許可と署名の一致を確認できます。'],
 'この画像は見本です。実際の状態は TenBar でご確認ください。右下の「終了」で TenBar を閉じられます。'],
 ['設定を開く','タスク バーの設定を開く','settings',[5,158,288,36],['バーの余白','→','右クリック'],
 ['アイコンがないところで右クリックします。','歯車が付いた「タスク バーの設定」を押すと、独立した設定画面が開きます。','最小化したときは、タスクバーに現れた青い歯車を押すと元の画面に戻れます。'],
@@ -237,8 +241,20 @@ const pages=[
 ['最大化やフルスクリーンでバーが隠れたら、画面の端まで窓を操作できます。','Ctrl ＋ Esc または ⌘ 単押しでスタートを開けます。閉じるとバーはまた隠れます。','左右半分や四分割では、バーに重なる窓だけを縮めます。アクセシビリティの許可が必要です。'],
 '「タスク バーの設定」→「窓とバーの重なり」で変更できます。分割した窓の調整は初期状態でオンです。自動非表示がオンのときは縮めません。'],
 ['更新','TenBar の更新を確認する','update',[332,126,212,240],['設定','→','更新'],
-['「更新」を選ぶと、今の版と状態が表示されます。「今すぐ確認」で新しい版を調べます。','「準備完了」になったら「再起動して更新」を押します。再起動するのは TenBar だけです。','設定を閉じ、バーを 3 分間使わないと自動更新します。個別に調節したアプリから音が届く間は、音が途切れて 10 秒たつまで待ちます。'],
-'自分で確認したいときは青いスイッチをオフにします。通信や署名の確認に失敗した場合は、今の版をそのまま使えます。']
+['「更新」を選ぶと、今の版と状態が表示されます。「今すぐ確認」で新しい版を調べます。','「準備完了」になったら「再起動して更新」を押します。再起動するのは TenBar だけです。','自動更新は最初からオンです。設定を閉じ、バーを 3 分間使わなければ自動で入れ替わります。個別に調節したアプリから音が届く間は、音が途切れて 10 秒たつまで待ちます。'],
+'自分で確認したいときは青いスイッチをオフにします。通信や署名の確認に失敗した場合は、今の版をそのまま使えます。'],
+['初めて開く','TenBar を初めて開く','setup',[132,147,736,127],['アプリケーション','→','TenBar.app'],
+['ZIP を開き、TenBar.app を「アプリケーション」に移してからダブルクリックします。','配布版は Apple の公証を受けていません。開発元を確認できないときは、入手先が確かで改ざんの心配がない場合だけ、警告を閉じて次へ進みます。','「システム設定」→「プライバシーとセキュリティ」の下にある TenBar の「このまま開く」→「開く」を選びます。'],
+'破損や Mac への損害を知らせる警告が出た場合は開かないでください。起動すると「はじめの設定」が開きます。'],
+['窓と画像','必要な許可を一つずつ選ぶ','setup-restart',[171,332,403,38],['許可を選ぶ','→','TenBar をオン'],
+['窓を切り替えるには「アクセシビリティ」を開きます。macOS 27.3 以降は「システムとアプリの保護の上書き」で「＋」から TenBar を追加し、「アプリを選択」で使うアプリを選びます。','窓の画像を見るには「画面収録」で「続ける」か「システム設定を開く」を押し、TenBar をオンにします。','許可すると ✓ が付き、次の項目が開きます。画面収録をオンにしても変わらなければ「再起動して完了」で TenBar を開き直します。'],
+'使わない機能は「あとで」で飛ばせます。画面収録を許可しなければ、プレビューはアイコンになります。'],
+['Dock の位置','Dock とバーが重なるとき','setup-dock',[169,350,510,125],['Dock の位置','→','左または右に移す'],
+['同じ辺にあるときだけ、Dock の移動を提案します。図で移動先を確認してください。','「Dock を左に移す」か「Dock を右に移す」を押したときだけ位置が変わります。自動非表示はそのままです。','移動先にある間は「Dock の位置」→「元に戻す」で戻せます。'],
+'動かせない場合は「システム設定」→「デスクトップと Dock」→「画面上の位置」を確認します。管理者が固定していることもあります。'],
+['開き直す','飛ばした設定をもう一度開く','setup-access',[335,108,195,38],['Ctrl ＋ Esc','→','初期設定','→','Enter'],
+['スタートで「初期設定」または「はじめの設定」と入力し、Enter を押します。','スタートの歯車 →「アクセス許可」→「はじめの設定を開く」でも戻れます。','自動で開きたい場合は「ログイン時に起動」をオンにします。承認待ちなら、Mac のログイン項目で TenBar をオンにします。'],
+'項目の「あとで」は次へ進みます。右下の「あとで」、Esc、⌘ ＋ W、× で案内を閉じます。音量と Wi-Fi の許可は使うときに確認します。']
 ];
 const $=s=>document.querySelector(s);
 const slots=[[0,48,0],[48,288,2],[336,48,13],[384,50,6],[434,50,5],[484,50,8],[534,50,7],[584,375,10],
@@ -269,7 +285,7 @@ function show(i){
   b.setAttribute('aria-selected',j===current);
  });
  const highlight=({3:0,4:0,9:8,11:10,14:0,19:1,20:10,21:0,22:10,23:10,24:10,
-  25:25,26:25,27:25,28:25,29:25,31:30,32:0,33:0,34:0})[current]??current;
+  25:25,26:25,27:25,28:25,29:25,31:30,32:0,33:0,34:0,36:0,37:1,38:10,39:0})[current]??current;
  document.querySelectorAll('.bar button').forEach(b=>{
   const active=Number(b.dataset.page)===highlight;
   b.classList.toggle('on',active);
@@ -301,6 +317,6 @@ document.addEventListener('keydown',e=>{
   e.preventDefault();show(current+(e.key==='ArrowRight'?1:-1));
  }
 });
-show(({'#settings':20,'#tray':25,'#mac':28,'#drag':29,'#network':15,'#sound':16,'#control':30,'#battery':31,'#tiles':32,'#power':33,'#maximized':34,'#update':35})[globalThis.location?.hash]??0);
+show(({'#settings':20,'#tray':25,'#mac':28,'#drag':29,'#network':15,'#sound':16,'#control':30,'#battery':31,'#tiles':32,'#power':33,'#maximized':34,'#update':35,'#setup':36,'#capture':37,'#dock':38,'#reopen':39})[globalThis.location?.hash]??0);
 </script>
 </html>

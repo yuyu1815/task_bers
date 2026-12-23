@@ -95,6 +95,54 @@ pub fn place(name: &str) -> bool {
         msg_send![&*workspace(),openURL:&*url]
     }
 }
+
+fn installations() -> Option<[std::path::PathBuf; 2]> {
+    let home = std::env::var_os("HOME")?;
+    let paths = [
+        Path::new("/Applications/TenBar.app").to_owned(),
+        Path::new(&home).join("Applications/TenBar.app"),
+    ];
+    for path in &paths {
+        let file = path.join("Contents/Info.plist");
+        if !file.is_file() {
+            return None;
+        }
+        let info: Option<Id> = unsafe {
+            msg_send![class!(NSDictionary), dictionaryWithContentsOfFile:&*ns(file.to_str()?)]
+        };
+        if string(&*get(&*info?, "CFBundleIdentifier")?) != "dev.yuyu1815.TenBar" {
+            return None;
+        }
+    }
+    (paths[0].canonicalize().ok()? != paths[1].canonicalize().ok()?).then_some(paths)
+}
+pub fn duplicate_install() -> bool {
+    installations().is_some()
+}
+pub fn reveal_installations() {
+    if let Some(paths) = installations() {
+        unsafe {
+            let urls: Id = msg_send![class!(NSMutableArray), array];
+            for path in paths {
+                let url: Id =
+                    msg_send![class!(NSURL), fileURLWithPath:&*ns(&path.to_string_lossy())];
+                let _: () = msg_send![&*urls, addObject:&*url];
+            }
+            let _: () = msg_send![&*workspace(), activateFileViewerSelectingURLs:&*urls];
+        }
+    }
+}
+pub fn similar_bars() -> Vec<&'static str> {
+    [
+        ("ca.brawer.uBar", "uBar"),
+        ("com.fpfxtknjju.wbgcdolfev", "Taskbar"),
+        ("com.sergey-gerasimenko.ActiveDock-2", "ActiveDock 2"),
+    ].into_iter().filter_map(|(id, name)| unsafe {
+        let running: Id = msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier:&*ns(id)];
+        let count: usize = msg_send![&*running, count];
+        (count > 0).then_some(name)
+    }).collect()
+}
 pub fn launch(path: &str, new: bool) -> bool {
     if !path.ends_with(".app") || !Path::new(path).is_dir() {
         return false;
@@ -209,6 +257,14 @@ pub fn front() -> i32 {
         a.map_or(0, |p| msg_send![&*p, processIdentifier])
     }
 }
+pub fn settings_active() -> bool {
+    unsafe {
+        let active: Option<Id> = msg_send![&*workspace(), frontmostApplication];
+        let Some(active) = active else { return false };
+        let id: Option<Retained<NSString>> = msg_send![&*active, bundleIdentifier];
+        id.is_some_and(|s| s.to_string() == "com.apple.systempreferences")
+    }
+}
 pub fn running() -> Vec<App> {
     unsafe {
         let list: Id = msg_send![&*workspace(), runningApplications];
@@ -307,14 +363,26 @@ pub fn login_status() -> isize {
         msg_send![&*item, status]
     }
 }
+pub fn login_settings() {
+    unsafe {
+        let _: () = msg_send![class!(SMAppService), openSystemSettingsLoginItems];
+    }
+}
 pub fn toggle_login() -> bool {
+    set_login(true)
+}
+pub fn enable_login() -> bool {
+    set_login(false)
+}
+fn set_login(allow_disable: bool) -> bool {
     unsafe {
         let item: Id = msg_send![class!(SMAppService), mainAppService];
         let error = std::ptr::null_mut::<*mut AnyObject>();
         match login_status() {
+            1 if !allow_disable => true,
             1 => msg_send![&*item,unregisterAndReturnError:error],
             2 => {
-                let _: () = msg_send![class!(SMAppService), openSystemSettingsLoginItems];
+                login_settings();
                 true
             }
             _ => msg_send![&*item,registerAndReturnError:error],

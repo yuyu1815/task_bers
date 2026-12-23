@@ -13,6 +13,9 @@ pub struct Store {
     path: PathBuf,
     protect: bool,
     pub dirty: bool,
+    pub fresh: bool,
+    // A successful backup clears protect, but doesn't make this a first run.
+    pub unreadable: bool,
 }
 impl Store {
     pub fn open(path: PathBuf) -> (Config, Self) {
@@ -27,6 +30,8 @@ impl Store {
                 // Only a genuinely missing file gets the first-run opt-in.
                 let missing = e.kind() == io::ErrorKind::NotFound
                     && matches!(fs::symlink_metadata(&store.path), Err(e) if e.kind() == io::ErrorKind::NotFound);
+                store.fresh = missing;
+                store.unreadable = !missing;
                 store.protect = !missing;
                 if store.protect && store.backup().is_err() {
                     store.dirty = true;
@@ -98,12 +103,14 @@ mod tests {
         let path = dir.join("settings.json");
         let read = || Store::open(path.clone()).0;
         assert!(read().auto_update);
+        assert!(Store::open(path.clone()).1.fresh);
         fs::write(&path, br#"{"seconds":true}"#).unwrap();
         assert!(read().auto_update);
         // Minimal settings file documented for recovery without the UI.
         fs::write(&path, br#"{"auto_update": false}"#).unwrap();
         let (config, store) = Store::open(path.clone());
         assert!(!config.auto_update && !store.dirty);
+        assert!(!store.fresh && !store.unreadable);
         fs::write(&path, br#"{"auto_update":false,"seconds":true}"#).unwrap();
         let config = read();
         assert!(!config.auto_update && config.seconds);
@@ -111,6 +118,7 @@ mod tests {
             fs::write(&path, invalid).unwrap();
             let (config, store) = Store::open(path.clone());
             assert!(!config.auto_update && !store.dirty);
+            assert!(store.unreadable && !store.fresh);
             assert_eq!(fs::read(&path).unwrap(), invalid);
         }
         fs::remove_file(&path).unwrap();

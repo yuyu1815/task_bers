@@ -6,6 +6,8 @@ use tenbar::model::{Edge, Search, Shortcut, WinKey};
 
 #[derive(Clone)]
 pub(super) enum Kind {
+    Hidden,
+    Step(setup::StepRow),
     Section,
     Text,
     Link(Operation),
@@ -26,7 +28,7 @@ pub(super) struct Row {
     pub disabled: bool,
 }
 impl Row {
-    fn new(s: impl Into<String>, kind: Kind) -> Self {
+    pub(super) fn new(s: impl Into<String>, kind: Kind) -> Self {
         Self {
             title: s.into(),
             hint: String::new(),
@@ -34,18 +36,18 @@ impl Row {
             disabled: false,
         }
     }
-    fn hint(mut self, s: impl Into<String>) -> Self {
+    pub(super) fn hint(mut self, s: impl Into<String>) -> Self {
         self.hint = s.into();
         self
     }
-    fn disabled(mut self, disabled: bool) -> Self {
+    pub(super) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
-    fn section(s: impl Into<String>) -> Self {
+    pub(super) fn section(s: impl Into<String>) -> Self {
         Self::new(s, Kind::Section)
     }
-    fn text(s: impl Into<String>) -> Self {
+    pub(super) fn text(s: impl Into<String>) -> Self {
         Self::new(s, Kind::Text)
     }
     fn link(s: &str, hit: Hit) -> Self {
@@ -75,7 +77,7 @@ impl Row {
         }
     }
     pub fn active(&self) -> bool {
-        !self.disabled && !matches!(self.kind, Kind::Section | Kind::Text)
+        !self.disabled && !matches!(self.kind, Kind::Section | Kind::Text | Kind::Hidden)
     }
 }
 
@@ -179,6 +181,9 @@ impl Preferences {
                     Kind::Link(Operation::Run(Command::RetrySave)),
                 ),
             );
+        } else if self.page == Page::Setup {
+            // Reserve a slot so save failures can't shift a pressed button.
+            rows.insert(0, Row::new("", Kind::Hidden));
         }
         rows
     }
@@ -415,7 +420,7 @@ impl Preferences {
                 ];
                 if !b.ax {
                     rows.push(Row::link(
-                        "アクセシビリティを開く（窓の調整は未許可）",
+                        &format!("{}を開く（窓の調整は未許可）", b.setup.os.access_name()),
                         Hit::Access,
                     ));
                 }
@@ -482,7 +487,7 @@ impl Preferences {
                     Hit::Capture,
                 ),
                 Row::link(
-                    &format!("アクセシビリティを開く　{}", status(b.ax)),
+                    &format!("{}を開く　{}", b.setup.os.access_name(), b.access_status()),
                     Hit::Access,
                 ),
                 Row::text("画像が一度取れなくても、前の画像を表示してもう一度試します。"),
@@ -503,15 +508,20 @@ impl Preferences {
                         .collect(),
                     ),
                     Row::link(
-                        if b.have_keys {
-                            "入力監視を開く　単押しは有効です"
+                        if c.win_key == WinKey::Off {
+                            "入力監視　不要（⌘ 単押しはオフ）"
+                        } else if b.have_keys && !b.setup.input {
+                            "入力監視　不要（⌘ 単押しは有効）"
+                        } else if b.have_keys {
+                            "入力監視　許可済み"
                         } else {
                             "単押しのために入力監視を開く"
                         },
                         Hit::Input,
-                    ),
+                    )
+                    .disabled(c.win_key == WinKey::Off),
                     Row::text(if b.failed_keys.contains(&None) {
-                        "Ctrl ＋ Esc はほかの操作と競合しています。"
+                        "Ctrl ＋ Esc を登録できませんでした。左端のボタンからスタートを開いてください。"
                     } else {
                         "Ctrl ＋ Esc でもスタートを開閉できます。"
                     }),
@@ -531,22 +541,35 @@ impl Preferences {
                 }));
                 rows
             }
+            Page::Setup => self.setup_rows(b),
             Page::Access => vec![
-                Row::text("必要な項目をクリックすると Mac の該当する設定が開きます。"),
+                Row::new("はじめの設定を開く", Kind::Link(Operation::Go(Page::Setup)))
+                    .hint("初期設定 権限 許可 Dock setup"),
+                Row::text("未許可の項目を押すと、設定の手順を確認できます。"),
                 Row::link(
-                    &format!(
-                        "入力監視　{}",
-                        status(!b.demo && crate::keys::input_access())
-                    ),
-                    Hit::Input,
+                    &format!("{}　{}", b.setup.os.access_name(), b.access_status()),
+                    Hit::Access,
                 ),
-                Row::text("⌘ の単押しに使います。押した文字は保存しません。"),
-                Row::link(&format!("アクセシビリティ　{}", status(b.ax)), Hit::Access),
                 Row::text(
                     "窓の切り替え・サイズ調整・最小化・閉じる操作やメニューバーの連携に使います。",
                 ),
                 Row::link(&format!("画面収録　{}", status(b.capture)), Hit::Capture),
                 Row::text("プレビュー画像の表示に使います。画像は保存しません。"),
+                Row::link(
+                    &format!(
+                        "入力監視　{}",
+                        if b.have_keys && !b.setup.input {
+                            "不要（⌘ 単押しは有効）"
+                        } else if c.win_key == WinKey::Off && !b.setup.input {
+                            "不要（⌘ 単押しはオフ）"
+                        } else {
+                            status(b.setup.input)
+                        }
+                    ),
+                    Hit::Input,
+                )
+                .disabled(c.win_key == WinKey::Off && !b.setup.input),
+                Row::text("⌘ の単押しに使います。押した文字は保存しません。"),
                 Row::section("起動"),
                 Row::new(
                     if b.login == 2 {
@@ -695,7 +718,10 @@ impl Preferences {
             ),
         ];
         if !b.ax {
-            rows.push(Row::link("Mac のアクセシビリティを開く", Hit::Access));
+            rows.push(Row::link(
+                &format!("Mac の{}を開く", b.setup.os.access_name()),
+                Hit::Access,
+            ));
             rows.push(Row::text(
                 "許可した後に、この画面で「項目を調べる」を押してください。",
             ));

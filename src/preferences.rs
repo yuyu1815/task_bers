@@ -3,6 +3,7 @@
 #[cfg(debug_assertions)]
 pub(crate) mod checks;
 mod pages;
+mod setup;
 mod view;
 use crate::{
     Pointer, mac,
@@ -15,6 +16,7 @@ use pages::{Kind, Row};
 use std::sync::mpsc::TryRecvError;
 use tenbar::{
     layout::{Rect, r},
+    setup::{Checklist, Open, Step},
     tray::{self, Source},
 };
 
@@ -28,6 +30,7 @@ pub enum Page {
     Preview,
     Keys,
     Access,
+    Setup,
     Update,
     Icons,
     System,
@@ -55,6 +58,7 @@ impl Page {
             Preview => ("プレビュー", "view", "サムネイル、デスクトップ"),
             Keys => ("Windows キー", "keyboard", "単押し、ショートカット"),
             Access => ("アクセス許可", "lock", "入力監視、画面収録、自動起動"),
+            Setup => ("はじめの設定", "settings", "初期設定、権限、Dock"),
             Update => ("更新", "restart", "自動更新、バージョンの確認"),
             Icons => (
                 "タスク バーに表示するアイコンを選択します",
@@ -70,7 +74,10 @@ impl Page {
         }
     }
     fn detail(self) -> bool {
-        matches!(self, Self::Icons | Self::System | Self::Extras)
+        matches!(
+            self,
+            Self::Icons | Self::System | Self::Extras | Self::Setup
+        )
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -86,9 +93,11 @@ pub enum Input {
     Close,
     Text,
     Search,
+    Press(Target, u64),
+    Scroll(f64, u64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+pub(crate) enum Target {
     Back,
     Minimize,
     Zoom,
@@ -98,6 +107,8 @@ enum Target {
     Page(Page),
     Side,
     Item(usize),
+    Action(usize, usize),
+    Finish,
     Pick(usize),
     Up(usize),
     Down(usize),
@@ -134,6 +145,7 @@ pub struct Preferences {
     rows: Vec<Row>,
     dropdown: Option<DropDown>,
     targets: Vec<(Target, Rect)>,
+    reading: Vec<crate::panel::Node>,
     focus: Option<Target>,
     hot: Option<Target>,
     down: Option<Target>,
@@ -148,6 +160,8 @@ pub struct Preferences {
     scan_result: Option<extras::Pending>,
     icons: std::collections::HashMap<String, mac::Id>,
     note: String,
+    checklist: Checklist,
+    upgrade: bool,
 }
 impl Preferences {
     fn new() -> Self {
@@ -161,6 +175,7 @@ impl Preferences {
             rows: vec![],
             dropdown: None,
             targets: vec![],
+            reading: vec![],
             focus: None,
             hot: None,
             down: None,
@@ -174,6 +189,8 @@ impl Preferences {
             scan_result: None,
             icons: Default::default(),
             note: String::new(),
+            checklist: Checklist::default(),
+            upgrade: false,
         }
     }
     fn initial(b: &Bar) -> Rect {
@@ -202,6 +219,9 @@ impl Preferences {
     }
     fn refresh(&mut self, b: &Bar) {
         let rows = self.content(b);
+        if self.page == Page::Setup {
+            self.remap_setup_actions(&rows);
+        }
         if rows.len() != self.rows.len() {
             self.down = None;
             self.dropdown = None;
@@ -212,10 +232,13 @@ impl Preferences {
             }
         }
         self.rows = rows;
+        if self.page == Page::Setup {
+            self.keep_setup_focus(b);
+        }
         self.draw(b);
     }
     fn visit(&mut self, b: &Bar, page: Page, remember: bool) {
-        if remember && page != self.page {
+        if remember && page != self.page && self.page != Page::Setup {
             self.previous.push((self.page, self.scroll));
             if self.previous.len() > 32 {
                 self.previous.remove(0);
@@ -245,6 +268,8 @@ impl Preferences {
             self.draw(b);
         } else if !self.filter.is_empty() {
             self.visit(b, self.page, false);
+        } else if self.page == Page::Setup {
+            self.visit(b, Page::Access, false);
         } else if let Some((page, scroll)) = self.previous.pop() {
             self.visit(b, page, false);
             self.scroll = scroll;
@@ -320,8 +345,24 @@ impl Preferences {
         self.draw(b);
     }
     fn run(&mut self, b: &mut Bar, op: Operation) {
+        // This panel is temporarily borrowed out of Bar during dispatch.
+        // A nested show_preferences would allocate a second, lost panel.
+        if let Operation::Run(Command::Action(ref hit)) = op
+            && let Some(permission) = hit.permission()
+        {
+            if b.granted(permission) {
+                b.permission_button(permission);
+            } else {
+                self.begin_setup(b, Open::Manual(Some(Step::Permission(permission))));
+            }
+            return;
+        }
         let c = &mut b.config;
         match op {
+            Operation::Go(Page::Setup) => {
+                self.begin_setup(b, Open::Manual(None));
+                return;
+            }
             Operation::Go(p) => {
                 self.visit(b, p, true);
                 return;
@@ -400,10 +441,10 @@ impl Bar {
         if self.demo {
             return;
         }
-        if !self.ax || !windows::trusted() {
-            self.ax = false;
-            self.show_preferences(Page::Extras);
-        } else if source.temporary() && source.binding() == 0 {
+        if self.ax && !windows::trusted() {
+            self.observe_access(false);
+        }
+        if !self.ax || source.temporary() && source.binding() == 0 {
             self.show_preferences(Page::Extras);
         } else if self.extra_action.is_none() {
             self.extra_action = Some(self.extra_links.perform(source, menu));
@@ -435,6 +476,12 @@ impl Bar {
         }
     }
     pub fn show_preferences(&mut self, page: Page) {
+        self.present_preferences(page, Open::Manual(None))
+    }
+    pub(crate) fn show_setup(&mut self, mode: Open) {
+        self.present_preferences(Page::Setup, mode)
+    }
+    fn present_preferences(&mut self, page: Page, mode: Open) {
         self.dismiss();
         if !self.demo {
             self.login = mac::login_status();
@@ -448,10 +495,17 @@ impl Bar {
             p.restored = None;
         }
         p.previous.clear();
+        if p.shown && p.page == Page::Setup && page != Page::Setup {
+            self.finish_setup(false);
+        }
         p.shown = true;
-        p.visit(self, page, false);
+        if page == Page::Setup {
+            p.begin_setup(self, mode);
+        } else {
+            p.visit(self, page, false);
+        }
         if !self.demo {
-            p.panel.show(true);
+            p.panel.show(mode.focus());
         }
         self.preferences = Some(p);
         self.update_settings_task();
@@ -509,7 +563,11 @@ impl Bar {
                 if matches!(input, Input::Mouse(_, _, Pointer::Down)) {
                     self.dismiss();
                 }
+                let setup = p.page == Page::Setup;
                 p.input(self, input);
+                if setup && (!p.shown || p.page != Page::Setup) {
+                    self.finish_setup(!p.shown);
+                }
                 if !p.shown {
                     self.extra_links.keep(&self.config.tray);
                 }
@@ -540,7 +598,8 @@ impl Preferences {
                 self.visit(b, Page::Home, false)
             }
             Target::Back => self.back(b),
-            Target::Close => self.close(),
+            Target::Close | Target::Finish => self.close(),
+            Target::Action(i, j) => self.setup_action(b, i, j),
             Target::Minimize => {
                 if !b.demo {
                     self.panel.minimize()
@@ -572,7 +631,14 @@ impl Preferences {
                 if row.disabled {
                     return;
                 }
-                if let Kind::Choice(_, selected) = row.kind {
+                if let Kind::Step(ref step) = row.kind {
+                    let saved = b.config.setup.clone();
+                    self.checklist.select(step.id, &mut b.config.setup);
+                    if saved != b.config.setup {
+                        b.persist();
+                    }
+                    self.focus_setup(b);
+                } else if let Kind::Choice(_, selected) = row.kind {
                     self.dropdown = Some(DropDown {
                         row: i,
                         selected,
@@ -637,11 +703,17 @@ impl Preferences {
                 choices.push(Target::Side);
             }
             if !from_field && self.page.detail() {
+                if self.page == Page::Setup {
+                    choices.extend([Target::Back, Target::Minimize, Target::Zoom, Target::Close]);
+                }
                 choices.push(Target::Page(Page::Home));
             }
             for (i, row) in self.rows.iter().enumerate() {
                 if row.active() {
                     choices.push(Target::Item(i));
+                    if let Kind::Step(ref step) = row.kind {
+                        choices.extend((0..step.actions.len()).map(|j| Target::Action(i, j)));
+                    }
                 }
                 if let Kind::Indicator {
                     index: Some(k),
@@ -659,6 +731,9 @@ impl Preferences {
                         choices.push(Target::Remove(k))
                     }
                 }
+            }
+            if self.page == Page::Setup {
+                choices.push(Target::Finish);
             }
         }
         let len = choices.len();
@@ -679,7 +754,11 @@ impl Preferences {
     }
     fn key(&mut self, b: &mut Bar, code: u16, field: bool) {
         if code == 53 {
-            self.back(b);
+            if self.page == Page::Setup {
+                self.close();
+            } else {
+                self.back(b);
+            }
             return;
         }
         let reverse = matches!(code, 123 | 126 | tenbar::launcher::BACK_TAB);
@@ -740,6 +819,19 @@ impl Preferences {
     }
     fn input(&mut self, b: &mut Bar, input: Input) {
         match input {
+            Input::Scroll(direction, generation) => {
+                if self.page == Page::Setup && self.panel.current_accessibility(generation) {
+                    self.scroll_by(b, direction * 108.);
+                }
+            }
+            Input::Press(target, generation) => {
+                if self.page == Page::Setup
+                    && self.panel.current_accessibility(generation)
+                    && self.targets.iter().any(|(t, _)| *t == target)
+                {
+                    self.perform(b, target);
+                }
+            }
             Input::Close => self.close(),
             Input::Key(code) => self.key(b, code, false),
             Input::FieldKey(code) => self.key(b, code, true),
@@ -758,6 +850,9 @@ impl Preferences {
                     self.compact_open = false;
                 }
                 self.dropdown = None;
+                if self.page == Page::Setup {
+                    self.keep_setup_focus(b);
+                }
                 self.draw(b);
             }
             Input::Text => {

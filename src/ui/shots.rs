@@ -221,6 +221,23 @@ pub fn snapshots() {
     interaction::run(bar.time);
     issue_one::run(bar.time);
     tray::run(bar.time);
+    for q in ["はじめの設定", "初期設定", "権限", "許可", "Dock", "setup"] {
+        bar.dismiss();
+        bar.start();
+        bar.type_search(q.into());
+        assert!(
+            bar.hits
+                .iter()
+                .any(|(hit, _)| *hit == Hit::Preferences(crate::preferences::Page::Setup)),
+            "{q}"
+        );
+        if matches!(q, "はじめの設定" | "初期設定") {
+            bar.keyboard(36);
+            assert!(bar.setup_open());
+            bar.preferences_input(crate::preferences::Input::Close);
+        }
+        bar.dismiss();
+    }
     crate::preferences::checks::run(bar.time);
     guide::render(&mut bar);
 }
@@ -304,7 +321,7 @@ fn permission_guide(tray: Id, tray_w: f64, actions: Id) {
     for (x, y, n, title) in [
         (30., 28., "1", "右端の吹き出しを押す"),
         (30., 145., "2", "「Windows キー」を押す"),
-        (523., 28., "3", "Mac の「入力監視」を開く"),
+        (523., 28., "3", "案内で「続ける」を押す"),
     ] {
         s.fill(r(x, y, 32., 32.), blue);
         s.center(r(x, y, 32., 32.), n, WHITE, 19.);
@@ -314,7 +331,12 @@ fn permission_guide(tray: Id, tray_w: f64, actions: Id) {
     s.border(r(78. + tray_w - 47., 76., 40., 40.), yellow, 3.);
     s.detail(78., 191., r(16., 93., 364., 63.), actions);
     s.border(r(78., 191., 364., 63.), yellow, 3.);
-    s.heading(r(571., 70., 398., 50.), "TenBar をオンにする", blue, 30.);
+    s.heading(
+        r(571., 70., 398., 50.),
+        "入力監視で TenBar をオン",
+        blue,
+        25.,
+    );
     s.text(
         r(571., 136., 400., 32.),
         "再起動を求められたら TenBar を開き直します。",
@@ -329,7 +351,7 @@ fn permission_guide(tray: Id, tray_w: f64, actions: Id) {
     );
     s.text(
         r(571., 211., 400., 32.),
-        "ホーム → アプリケーション → TenBar.app",
+        "アプリケーション → TenBar.app",
         ink,
         17.,
     );

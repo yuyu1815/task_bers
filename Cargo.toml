@@ -1,6 +1,6 @@
 [package]
 name = "tenbar"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.93"
 publish = false
@@ -21,7 +21,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "block2", "NSData", "NSDate", "NSError", "NSOperation", "NSURL", "NSURLSession",
     "NSURLRequest", "NSURLResponse", "NSURLCache", "NSHTTPCookieStorage", "NSURLCredentialStorage",
 ] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSPanel", "NSWindow", "NSResponder", "NSApplication", "NSEvent", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSPanel", "NSWindow", "NSResponder", "NSApplication", "NSEvent", "NSAccessibilityElement", "objc2-core-foundation"] }
 block2 = "0.6"
 
 [profile.dev]
