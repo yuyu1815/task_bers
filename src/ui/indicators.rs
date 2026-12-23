@@ -219,14 +219,8 @@ impl Bar {
                 None
             }
         } else {
-            let item = self.item_at(x, y);
-            if item.is_some_and(|i| tray::index(&self.config, i).is_some())
-                && layout::grip(&self.config, self.bar.frame).is_some_and(|g| g.contains(x, y))
-                && self.indicators.down.is_none()
-            {
-                return false;
-            }
-            item.and_then(|t| tray::index(&self.config, t))
+            self.item_at(x, y)
+                .and_then(|t| tray::index(&self.config, t))
         };
         if !popup && hit.is_none() && self.indicators.down.is_none() {
             return false;

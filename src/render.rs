@@ -222,15 +222,6 @@ impl Bar {
                 s.border(b.inset(1.), t.fg, 1.);
             }
         }
-        if let Some(b) = tenbar::layout::grip(&self.config, frame) {
-            let line = match self.config.edge {
-                Edge::Left => b.at(b.w - 1., 0., 1., b.h),
-                Edge::Right => b.at(0., 0., 1., b.h),
-                Edge::Top => b.at(0., b.h - 1., b.w, 1.),
-                Edge::Bottom => b.at(0., 0., b.w, 1.),
-            };
-            s.fill(line, t.line);
-        }
         s
     }
     #[cfg(debug_assertions)]
@@ -504,7 +495,7 @@ impl Bar {
             && !c
                 .window
                 .as_ref()
-                .is_some_and(|w| w.minimized || self.images.contains_key(&w.id));
+                .is_some_and(|w| w.minimized || self.images.get(&w.id).is_some());
         let hint =
             !setup && over && !self.demo && !can_close && c.window.is_some() && body.h >= 95.;
         if let Some(win) = &c.window
@@ -873,10 +864,10 @@ impl Bar {
             ),
             ("Bluetooth", "bluetooth", false, Hit::Url(menu::BT_URL)),
             (
-                "固定",
-                "pin",
-                self.config.locked,
-                Hit::Toggle(OptionKey::Lock),
+                "バーの位置",
+                "taskbar",
+                false,
+                Hit::Preferences(crate::preferences::Page::Taskbar),
             ),
             ("サウンド", "sound", false, Hit::Panel(Fly::Sound)),
             ("ガイド", "document", false, Hit::Help),

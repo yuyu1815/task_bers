@@ -30,14 +30,40 @@ pub(crate) fn run(time: tenbar::calendar::Date) {
         }
     }
     p.visit(&bar, Page::Taskbar, false);
-    p.scroll_by(&bar, 454.);
+    p.scroll_by(&bar, 388.);
     p.panel.snapshot("target/shots/taskbar-area.png");
     p.scroll_by(&bar, -500.);
-    p.perform(&mut bar, Target::Item(7));
+    let size = p
+        .rows
+        .iter()
+        .position(|r| r.title == "タスク バーの段数")
+        .unwrap();
+    click(&mut p, &mut bar, Target::Item(size));
     assert!(p.dropdown.is_some());
     p.panel.snapshot("target/shots/test-combo.png");
     p.input(&mut bar, Input::Key(53));
     assert!(p.dropdown.is_none() && p.shown);
+    click(&mut p, &mut bar, Target::Item(size));
+    click(&mut p, &mut bar, Target::Pick(1));
+    assert_eq!((bar.config.bar_rows, bar.bar.frame.h), (2, 80.));
+    let position = p
+        .rows
+        .iter()
+        .position(|r| r.title == "画面上のタスク バーの位置")
+        .unwrap();
+    click(&mut p, &mut bar, Target::Item(position));
+    click(&mut p, &mut bar, Target::Pick(0));
+    assert_eq!(p.rows[size].title, "タスク バーの幅");
+    click(&mut p, &mut bar, Target::Item(size));
+    click(&mut p, &mut bar, Target::Pick(2));
+    assert_eq!((bar.config.vertical_width, bar.bar.frame.w), (96, 96.));
+    click(&mut p, &mut bar, Target::Item(size));
+    click(&mut p, &mut bar, Target::Pick(0));
+    click(&mut p, &mut bar, Target::Item(position));
+    click(&mut p, &mut bar, Target::Pick(3));
+    assert_eq!(bar.bar.frame.h, 80.);
+    click(&mut p, &mut bar, Target::Item(size));
+    click(&mut p, &mut bar, Target::Pick(0));
     check_links(&mut p, &mut bar);
     exercise(&mut p, &mut bar);
     assert!(
@@ -80,19 +106,39 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
     let before = bar.config.clone();
     p.visit(bar, super::Page::Taskbar, false);
     click(p, bar, Item(0));
-    assert_ne!(before.locked, bar.config.locked);
+    assert_ne!(before.auto_hide, bar.config.auto_hide);
     click(p, bar, Item(0));
     assert_eq!(before, bar.config);
     p.scroll_by(bar, p.max_scroll);
+    p.panel.snapshot("target/shots/window-fit.png");
     let maximized = p
         .rows
         .iter()
-        .position(|row| row.title == "窓と重なるときだけバーを隠す")
+        .position(|row| row.title == "最大化した窓と重なったらバーを隠す")
         .unwrap();
     click(p, bar, Item(maximized));
     assert!(p.shown && before.hide_maximized != bar.config.hide_maximized);
     click(p, bar, Item(maximized));
     assert_eq!(before, bar.config);
+
+    let tiled = p
+        .rows
+        .iter()
+        .position(|r| r.title == "バーに重なる分割窓を縮める")
+        .unwrap();
+    assert!(!bar.ax && bar.config.fit_tiled);
+    click(p, bar, Item(tiled));
+    assert!(!bar.config.fit_tiled && !p.rows[tiled].active());
+    assert!(
+        p.rows
+            .iter()
+            .any(|r| r.title == "アクセシビリティを開く（窓の調整は未許可）")
+    );
+    bar.ax = true;
+    p.refresh(bar);
+    click(p, bar, Item(tiled));
+    assert_eq!(before, bar.config);
+    bar.ax = false;
 
     p.visit(bar, super::Page::Start, false);
     click(p, bar, Item(0));
@@ -371,7 +417,7 @@ fn settings_path(menu: mac::Id, area: mac::Id) {
         s.center(r(x, 20., 32., 32.), n, WHITE, 18.);
         s.heading(r(x + 44., 16., 270., 40.), label, ink, 21.);
     }
-    s.detail(18., 84., r(0., 154., 298., 155.), menu);
+    s.detail(18., 84., r(0., 120., 298., 155.), menu);
     s.border(r(20., 122., 294., 36.), gold, 3.);
     s.detail(353., 68., r(0., 231., 263., 188.), area.clone());
     s.border(r(357., 178., 255., 48.), gold, 3.);

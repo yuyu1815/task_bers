@@ -10,7 +10,7 @@ pub use catalog::{for_apps, list};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSSize, NSString};
 use std::{collections::HashMap, ffi::c_void, ptr::null};
-pub use thumbnail::{capture, peek};
+pub use thumbnail::{CaptureError, capture, peek};
 
 type Ptr = *const c_void;
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -156,7 +156,7 @@ impl Image {
         }
     }
 }
-pub type Preview = (u32, Image);
+pub type Preview = (u32, Result<Image, CaptureError>);
 pub fn request_access() {
     unsafe {
         let yes: Id = msg_send![class!(NSNumber),numberWithBool:true];
@@ -165,12 +165,6 @@ pub fn request_access() {
     }
 }
 
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGMainDisplayID() -> u32;
-    fn CGDisplayBounds(id: u32) -> objc2_foundation::NSRect;
-    fn CGDisplayIsActive(id: u32) -> u32;
-}
 fn window_rect(w: &AnyObject) -> Option<tenbar::layout::Rect> {
     if number(w, "kCGWindowLayer") != 0. {
         return None;
@@ -191,50 +185,67 @@ fn window_bounds(w: &AnyObject) -> Option<tenbar::layout::Rect> {
     (a.w >= 60. && a.h >= 40.).then_some(a)
 }
 
-/// The idle scan needs only counts and geometry. Never request titles,
-/// accessibility objects or images to draw the indicators on the bar.
+#[derive(Default)]
+pub struct Overview {
+    pub counts: HashMap<i32, usize>,
+    pub covered: bool,
+    area: Option<crate::mac::DisplayArea>,
+    candidates: Vec<area::Candidate>,
+}
+
+/// Read only counts and geometry here. The worker receives only numeric
+/// candidates from this same on-screen, layer-zero scan, never AX handles.
 pub fn overview(
     pid: i32,
     config: &tenbar::model::Config,
     bar: tenbar::layout::Rect,
-) -> (bool, HashMap<i32, usize>) {
-    let display = config.display;
-    let mut counts = HashMap::new();
-    let mut covered = None;
-    unsafe {
-        let id = if display == 0 || CGDisplayIsActive(display) == 0 {
-            CGMainDisplayID()
-        } else {
-            display
-        };
-        let screen = crate::mac::bounds(CGDisplayBounds(id));
-        let area = crate::mac::quartz_work_area(id, bar);
-        if let Some(wins) = Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) {
-            for w in array(&wins) {
-                let Some(a) = window_rect(&w) else { continue };
-                let owner = number(&w, "kCGWindowOwnerPID") as i32;
-                *counts.entry(owner).or_default() += 1;
-                // Front to back. A second, maximized window underneath
-                // the active one must not control the taskbar.
-                if covered.is_none()
-                    && owner == pid
-                    && pid > 0
-                    && a.x < screen.x + screen.w
-                    && a.x + a.w > screen.x
-                    && a.y < screen.y + screen.h
-                    && a.y + a.h > screen.y
-                {
-                    covered = Some(if tenbar::layout::covers_display(a, screen) {
-                        config.hide_fullscreen
-                    } else {
-                        config.hide_maximized
-                            && area.is_some_and(|(visible, strip)| {
-                                tenbar::layout::obscured_by_bar(a, visible, strip)
-                            })
-                    });
-                }
+    ax: bool,
+) -> Overview {
+    let mut scan = Overview {
+        area: crate::mac::quartz_work_area(bar),
+        ..Default::default()
+    };
+    let mut found_front = false;
+    if let Some(wins) = unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(1 | 16, 0)) } {
+        for w in array(&wins) {
+            let Some(a) = window_rect(&w) else { continue };
+            let owner = number(&w, "kCGWindowOwnerPID") as i32;
+            *scan.counts.entry(owner).or_default() += 1;
+            let Some(area) = scan.area else { continue };
+            let screen = area.screen;
+            if owner <= 0
+                || owner == std::process::id() as i32
+                || a.x >= screen.x + screen.w
+                || a.x + a.w <= screen.x
+                || a.y >= screen.y + screen.h
+                || a.y + a.h <= screen.y
+            {
+                continue;
+            }
+            // Only the frontmost window of the active app controls hiding.
+            let front = !found_front && owner == pid;
+            if front {
+                found_front = true;
+                scan.covered = if tenbar::layout::covers_display(a, screen) {
+                    config.hide_fullscreen
+                } else {
+                    config.hide_maximized
+                        && tenbar::layout::obscured_by_bar(a, area.visible, area.bar)
+                };
+            }
+            if ax
+                && let Some(candidate) = area::Candidate::new(
+                    config,
+                    area,
+                    owner,
+                    number(&w, "kCGWindowNumber") as u32,
+                    a,
+                    front,
+                )
+            {
+                scan.candidates.push(candidate);
             }
         }
     }
-    (covered.unwrap_or(false), counts)
+    scan
 }

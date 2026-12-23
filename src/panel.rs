@@ -150,6 +150,8 @@ define_class!(
         fn leave(&self,_note:&AnyObject){dispatch(Event::Outside)}
         #[unsafe(method(onWorkspace:))]
         fn workspace_changed(&self,_note:&AnyObject){dispatch(Event::Workspace)}
+        #[unsafe(method(onScreens:))]
+        fn screens_changed(&self,_note:&AnyObject){dispatch(Event::Screens)}
         #[unsafe(method(onExit:))]
         fn exit(&self,_note:&AnyObject){
             // A quit requested through the app already restored these windows
@@ -305,6 +307,7 @@ impl Panel {
                 let _: () = msg_send![&*center,addObserver:&*view,selector:sel!(preferenceSizeChanged:),name:&*ns("NSWindowDidResizeNotification"),object:&*win];
             }
             if !popup {
+                let _: () = msg_send![&*win,setMovable:false];
                 let types: Id = msg_send![class!(NSArray),arrayWithObject:&*ns("public.file-url")];
                 let _: () = msg_send![&*view,registerForDraggedTypes:&*types];
             }
@@ -410,13 +413,6 @@ impl Panel {
                 let _: () = msg_send![&*layer,addAnimation:&*anim,forKey:&*ns(key)];
             }
         }
-    }
-    pub fn grip(&self, handle: Option<Rect>, vertical: bool) {
-        self.grips(if vertical {
-            [handle, None]
-        } else {
-            [None, handle]
-        })
     }
     pub fn grips(&self, state: [Option<Rect>; 2]) {
         if self.view.ivars().grip.replace(state) != state {
@@ -562,6 +558,7 @@ impl Panel {
     pub fn observe(&self) {
         unsafe {
             let app_center: Id = msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![&*app_center,addObserver:&*self.view,selector:sel!(onScreens:),name:objc2_app_kit::NSApplicationDidChangeScreenParametersNotification,object:std::ptr::null::<AnyObject>()];
             let _: () = msg_send![&*app_center,addObserver:&*self.view,selector:sel!(onExit:),name:&*ns("NSApplicationWillTerminateNotification"),object:std::ptr::null::<AnyObject>()];
             let center: Id = msg_send![&*crate::mac::workspace(), notificationCenter];
             for event in [

@@ -56,13 +56,13 @@ pub enum Item {
 fn row_height(c: &Config) -> f64 {
     if c.small { 30. } else { 40. }
 }
-fn minimum_width(c: &Config) -> f64 {
+pub fn minimum_width(c: &Config) -> f64 {
     if c.small { 50. } else { 64. }
 }
-fn max_rows(c: &Config, s: Rect) -> u8 {
+pub fn max_rows(c: &Config, s: Rect) -> u8 {
     ((s.h * 0.5 / row_height(c)).floor() as u8).clamp(1, 12)
 }
-fn max_width(c: &Config, s: Rect) -> f64 {
+pub fn max_width(c: &Config, s: Rect) -> f64 {
     (s.w * 0.5).min(s.w - 324.).max(minimum_width(c)).floor()
 }
 /// Screen coordinates are AppKit's (bottom-left), item coordinates are flipped.
@@ -81,59 +81,6 @@ pub fn frame(c: &Config, s: Rect, hidden: bool) -> Rect {
         Edge::Left => r(s.x, s.y, t, s.h),
     }
 }
-/// Four points on the inside edge, never the two outer screen corners.
-pub fn grip(c: &Config, bar: Rect) -> Option<Rect> {
-    if c.locked || bar.w < 5. || bar.h < 5. {
-        return None;
-    }
-    Some(match c.edge {
-        Edge::Bottom => r(0., 0., bar.w, 4.),
-        Edge::Top => r(0., bar.h - 4., bar.w, 4.),
-        Edge::Left => r(bar.w - 4., 0., 4., bar.h),
-        Edge::Right => r(0., 0., 4., bar.h),
-    })
-}
-pub fn resize(c: &mut Config, screen: Rect, mx: f64, my: f64) -> bool {
-    if c.locked {
-        return false;
-    }
-    let distance = match c.edge {
-        Edge::Bottom => my - screen.y,
-        Edge::Top => screen.y + screen.h - my,
-        Edge::Left => mx - screen.x,
-        Edge::Right => screen.x + screen.w - mx,
-    };
-    let old = (c.bar_rows, c.vertical_width);
-    if c.edge.vertical() {
-        let width = distance
-            .round()
-            .clamp(minimum_width(c), max_width(c, screen));
-        c.vertical_width = if width <= minimum_width(c) {
-            0
-        } else {
-            width as u16
-        };
-    } else {
-        c.bar_rows = ((distance / row_height(c)).round() as u8).clamp(1, max_rows(c, screen));
-    }
-    old != (c.bar_rows, c.vertical_width)
-}
-pub fn nearest_edge(screen: Rect, mx: f64, my: f64) -> Option<Edge> {
-    let distances = [
-        (mx - screen.x, Edge::Left),
-        (screen.x + screen.w - mx, Edge::Right),
-        (my - screen.y, Edge::Bottom),
-        (screen.y + screen.h - my, Edge::Top),
-    ];
-    if distances.iter().any(|(d, _)| *d < -0.01) {
-        return None;
-    }
-    distances
-        .into_iter()
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .and_then(|(d, e)| (d < 64.).then_some(e))
-}
-
 pub fn popup(
     edge: Edge,
     bar: Rect,
@@ -613,6 +560,151 @@ pub fn near(a: Rect, b: Rect, tolerance: f64) -> bool {
         && (a.h - b.h).abs() <= tolerance
 }
 
+/// Quartz coordinates. Both ends of each axis must line up with the
+/// display's work area or its midpoint, allowing for macOS tiling margins.
+pub fn fit_tiled(window: Rect, visible: Rect, bar: Rect, edge: Edge) -> Option<Rect> {
+    // Allow a 12 pt inset plus rounding. A gap can only be on the
+    // inside of a tile, not 12 pt past the edge or halfway point.
+    let inset = |gap: f64| (-2.0..=13.0).contains(&gap);
+    let axis = |start: f64, length: f64, origin: f64, span: f64| {
+        let end = start + length;
+        let mid = origin + span / 2.;
+        let first = inset(start - origin);
+        let last = inset(origin + span - end);
+        (first && (last || inset(mid - end)) || last && inset(start - mid)).then_some((first, last))
+    };
+    let (left, right) = axis(window.x, window.w, visible.x, visible.w)?;
+    let (top, bottom) = axis(window.y, window.h, visible.y, visible.h)?;
+    if left && right && top && bottom {
+        return None;
+    }
+    let x2 = window.x + window.w;
+    let y2 = window.y + window.h;
+    if window.x.max(bar.x) >= x2.min(bar.x + bar.w) || window.y.max(bar.y) >= y2.min(bar.y + bar.h)
+    {
+        return None;
+    }
+    let mut next = window;
+    match edge {
+        Edge::Bottom if bottom => next.h = bar.y - window.y,
+        Edge::Right if right => next.w = bar.x - window.x,
+        Edge::Left if left => {
+            next.x = bar.x + bar.w;
+            next.w = x2 - next.x;
+        }
+        Edge::Top if top => {
+            next.y = bar.y + bar.h;
+            next.h = y2 - next.y;
+        }
+        _ => return None,
+    }
+    (next.w >= 320. && next.h >= 200.).then_some(next)
+}
+
+#[test]
+fn bottom_bar_only_trims_overlapping_halves_and_quarters() {
+    let visible = r(-1440., 28., 1440., 872.);
+    let bar = r(-1440., 860., 1440., 40.);
+    for tile in [
+        r(-1440., 28., 720., 872.),
+        r(-720., 28., 720., 872.),
+        r(-1440., 464., 720., 436.),
+        r(-720., 464., 720., 436.),
+        r(-1428., 40., 702., 848.),
+        r(-714., 470., 702., 418.),
+    ] {
+        let expected = Rect {
+            h: bar.y - tile.y,
+            ..tile
+        };
+        assert_eq!(fit_tiled(tile, visible, bar, Edge::Bottom), Some(expected));
+        assert_eq!(fit_tiled(expected, visible, bar, Edge::Bottom), None);
+    }
+}
+
+#[test]
+fn tiles_exclude_non_overlapping_custom_maximized_and_other_displays() {
+    let visible = r(-1440., 28., 1440., 872.);
+    let bar = r(-1440., 860., 1440., 40.);
+    for window in [
+        r(-1440., 28., 720., 436.),
+        r(-720., 28., 720., 436.),
+        r(-1250., 180., 720., 720.),
+        r(-1440., 28., 640., 872.),
+        r(-1440., 28., 732., 872.), // crosses the midpoint instead of leaving a gap
+        r(-732., 28., 732., 872.),
+        r(-720., 100., 720., 800.),
+        r(0., 28., 720., 872.),
+        r(-1440., 900., 720., 872.),
+        visible,
+        visible.inset(12.),
+        r(-1440., 0., 1440., 900.),
+    ] {
+        assert_eq!(
+            fit_tiled(window, visible, bar, Edge::Bottom),
+            None,
+            "{window:?}"
+        );
+    }
+    // A bottom Dock already reserves this strip.
+    let dock = Rect { h: 800., ..visible };
+    assert_eq!(
+        fit_tiled(Rect { w: 720., ..dock }, dock, bar, Edge::Bottom),
+        None
+    );
+}
+
+#[test]
+fn each_edge_trims_only_its_side_and_respects_the_minimum_size() {
+    let visible = r(100., -900., 1200., 800.);
+    let left = r(100., -900., 600., 800.);
+    let right = r(700., -900., 600., 800.);
+    let bottom = r(100., -500., 1200., 400.);
+    for (edge, tile, bar, expected) in [
+        (
+            Edge::Left,
+            left,
+            r(100., -900., 64., 800.),
+            r(164., -900., 536., 800.),
+        ),
+        (
+            Edge::Right,
+            right,
+            r(1236., -900., 64., 800.),
+            r(700., -900., 536., 800.),
+        ),
+        (
+            Edge::Top,
+            left,
+            r(100., -900., 1200., 40.),
+            r(100., -860., 600., 760.),
+        ),
+        (
+            Edge::Bottom,
+            bottom,
+            r(100., -140., 1200., 40.),
+            r(100., -500., 1200., 360.),
+        ),
+    ] {
+        assert_eq!(fit_tiled(tile, visible, bar, edge), Some(expected));
+        assert_eq!(fit_tiled(expected, visible, bar, edge), None);
+    }
+    for w in [280., 281.] {
+        let bar = r(100., -900., w, 800.);
+        assert_eq!(
+            fit_tiled(left, visible, bar, Edge::Left).is_some(),
+            w == 280.
+        );
+    }
+    for h in [200., 201.] {
+        let bar = r(100., -100. - h, 1200., h);
+        assert_eq!(
+            fit_tiled(bottom, visible, bar, Edge::Bottom).is_some(),
+            h == 200.
+        );
+    }
+}
+
 /// AX and Quartz both use top-left coordinates. Only a window filling the
 /// system's own visible work area is eligible, never a custom size or a
 /// window on another screen. Subtract only the overlapping strip.
@@ -754,47 +846,39 @@ fn peek_selects_display_with_largest_coverage() {
 mod sizing {
     use super::*;
     #[test]
-    fn resizing_is_bounded_and_disjoint_from_moving() {
+    fn old_unlocked_settings_do_not_enable_bar_dragging() {
         let screen = r(-1200., -50., 1200., 800.);
+        let mut c: Config = serde_json::from_str(
+            r#"{"locked":false,"bar_rows":2,"vertical_width":127,"display":9}"#,
+        )
+        .unwrap();
+        assert_eq!(frame(&c, screen, false), r(-1200., -50., 1200., 80.));
         for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
-            let mut c = Config {
-                edge,
-                ..Default::default()
-            };
-            let single = frame(&c, screen, false);
-            assert_eq!(grip(&c, single), None);
-            assert!(!resize(&mut c, screen, -390., 600.));
+            c.edge = edge;
             c.locked = false;
-            assert!(grip(&c, single).is_some());
-            assert!(grip(&c, frame(&c, screen, true)).is_none());
-            let (x, y) = match edge {
-                Edge::Top => (-500., 670.),
-                Edge::Bottom => (-600., 30.),
-                Edge::Left => (-1090., 100.),
-                Edge::Right => (-110., 100.),
-            };
-            assert!(resize(&mut c, screen, x, y));
-            let larger = frame(&c, screen, false);
+            let bar = frame(&c, screen, false);
+            c.locked = true;
+            assert_eq!(frame(&c, screen, false), bar);
+            assert_eq!(c.display, 9);
             if edge.vertical() {
-                assert_eq!(larger.w, 110.);
-                assert_eq!(c.bar_rows, 1);
+                assert_eq!(bar.w, 127.);
             } else {
-                assert_eq!(larger.h, 80.);
-                assert_eq!(c.vertical_width, 0);
+                assert_eq!(bar.h, 80.);
             }
-            assert!(!resize(&mut c, screen, x, y));
-            resize(&mut c, screen, -600., 350.);
-            let max = frame(&c, screen, false);
-            assert!(if edge.vertical() {
-                max.w <= 600.
-            } else {
-                max.h <= 400.
-            });
         }
-        assert_eq!(nearest_edge(screen, -599., -55.), None);
-        assert_eq!(nearest_edge(screen, -599., 350.), None);
-        assert_eq!(nearest_edge(screen, -1199., 350.), Some(Edge::Left));
-        assert_eq!(nearest_edge(screen, -1., 350.), Some(Edge::Right));
+    }
+    #[test]
+    fn saved_sizes_are_bounded_on_a_smaller_screen() {
+        let screen = r(0., 0., 1200., 800.);
+        let mut c = Config {
+            bar_rows: 12,
+            vertical_width: 1200,
+            ..Default::default()
+        };
+        assert_eq!(frame(&c, screen, false).h, 400.);
+        c.edge = Edge::Left;
+        assert_eq!(frame(&c, screen, false).w, 600.);
+        assert_eq!((c.bar_rows, c.vertical_width), (12, 1200));
     }
     #[test]
     fn overflowing_rows_preserve_focus_and_all_hit_targets() {

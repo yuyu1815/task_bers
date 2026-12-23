@@ -8,7 +8,7 @@ use super::{
 };
 use crate::mac::{array, get, string};
 use objc2::{rc::Retained, runtime::AnyObject};
-use std::{cmp::Reverse, collections::HashMap};
+use std::collections::HashMap;
 use tenbar::layout::near;
 
 struct Surface {
@@ -114,46 +114,133 @@ fn accessibility(pid: i32) -> Vec<Window> {
     result
 }
 
-/// Match the strongest pairs first, including when the AX and Quartz orders
-/// disagree. A missing title is never a wildcard for another window.
-fn merge(mut windows: Vec<Window>, surfaces: Vec<Surface>) -> Vec<Window> {
-    let mut pairs = Vec::new();
-    let single = windows.len() == 1 && surfaces.iter().filter(|s| s.normal).count() == 1;
-    for (i, ax) in windows.iter().enumerate() {
-        for (j, surface) in surfaces.iter().enumerate() {
-            if ax.minimized && surface.onscreen {
-                continue;
-            }
-            let cg = &surface.window;
-            let bounds = near(ax.frame, cg.frame, 2.);
-            let title = !ax.title.is_empty() && cg.title == ax.title;
-            // Some clients omit both AXPosition and AXSize. If there's
-            // exactly one ordinary visible window, there's still a unique
-            // target. A different *known* frame must not take this path.
-            let only = single && surface.onscreen && ax.frame == Default::default();
-            if !(bounds || surface.normal && (title || only)) {
-                continue;
-            }
-            let rank = (bounds, title, surface.normal, surface.onscreen);
-            pairs.push((Reverse(rank), i, j));
+#[derive(Clone, Copy, Default)]
+struct Best {
+    rank: u8,
+    index: Option<usize>,
+}
+impl Best {
+    fn consider(&mut self, rank: u8, index: usize) {
+        if rank > self.rank {
+            self.rank = rank;
+            self.index = Some(index);
+        } else if rank == self.rank {
+            self.index = None;
         }
     }
-    pairs.sort_unstable();
+}
+
+fn has_suffix(long: &str, short: &str) -> bool {
+    !short.is_empty()
+        && long.strip_prefix(short).is_some_and(|rest| {
+            [" - ", " – ", " — ", " | "].iter().any(|separator| {
+                rest.strip_prefix(separator)
+                    .is_some_and(|suffix| !suffix.trim().is_empty())
+            })
+        })
+}
+
+const TIGHT_FRAME_TOLERANCE: f64 = 2.;
+
+fn evidence(ax: &Window, surface: &Surface, single: bool, unique_frame: bool) -> Option<u8> {
+    if ax.minimized && surface.onscreen {
+        return None;
+    }
+    let cg = &surface.window;
+    let (a, b) = (ax.title.trim(), cg.title.trim());
+    let named = !a.is_empty() && !b.is_empty();
+    let exact = named && a == b;
+    let suffix = has_suffix(a, b) || has_suffix(b, a);
+    if near(ax.frame, cg.frame, TIGHT_FRAME_TOLERANCE) {
+        return match (exact, suffix) {
+            (true, _) => Some(7),
+            (_, true) => Some(6),
+            _ if !named => Some(3),
+            // Titles can change between the two reads. Prefer any title match.
+            _ if unique_frame && surface.normal && surface.onscreen => Some(1),
+            _ => None,
+        };
+    }
+    if !surface.normal || !named {
+        return None;
+    }
+    if near(ax.frame, cg.frame, 12.) && (exact || suffix) {
+        return Some(if exact { 5 } else { 4 });
+    }
+    // A different known frame must never match on just a page title.
+    if ax.frame == Default::default() {
+        if exact || suffix {
+            return Some(2);
+        }
+        if single && surface.onscreen {
+            return Some(1);
+        }
+    }
+    None
+}
+
+/// Resolve only mutual, unique best matches within one PID. Reconsider
+/// ties after a stronger match has removed a competing window.
+fn merge(mut windows: Vec<Window>, surfaces: Vec<Surface>) -> Vec<Window> {
+    let single = windows.len() == 1 && surfaces.iter().filter(|s| s.normal).count() == 1;
+    // Count before resolving any pairs. Removing a stronger match must
+    // never make an originally ambiguous frame look unique.
+    let mut ax_counts = vec![0; windows.len()];
+    let mut cg_counts = vec![0; surfaces.len()];
+    for (i, ax) in windows.iter().enumerate() {
+        for (j, surface) in surfaces.iter().enumerate() {
+            if near(ax.frame, surface.window.frame, TIGHT_FRAME_TOLERANCE) {
+                ax_counts[i] += 1;
+                cg_counts[j] += 1;
+            }
+        }
+    }
+    let mut pairs = Vec::new();
+    for (i, ax) in windows.iter().enumerate() {
+        for (j, surface) in surfaces.iter().enumerate() {
+            let unique_frame = ax_counts[i] == 1 && cg_counts[j] == 1;
+            if let Some(rank) = evidence(ax, surface, single, unique_frame) {
+                pairs.push((i, j, rank));
+            }
+        }
+    }
     let mut matched = vec![false; windows.len()];
     let mut used = vec![false; surfaces.len()];
-    for (_, i, j) in pairs {
-        if matched[i] || used[j] {
-            continue;
+    loop {
+        let mut by_ax = vec![Best::default(); windows.len()];
+        let mut by_cg = vec![Best::default(); surfaces.len()];
+        for &(i, j, rank) in &pairs {
+            if !matched[i] && !used[j] {
+                by_ax[i].consider(rank, j);
+                by_cg[j].consider(rank, i);
+            }
         }
-        let cg = &surfaces[j].window;
-        let ax = &mut windows[i];
-        ax.id = cg.id;
-        ax.frame = cg.frame;
-        if ax.title.is_empty() {
-            ax.title.clone_from(&cg.title);
+        let mut progress = false;
+        for (i, best) in by_ax.iter().enumerate() {
+            let Some(j) = best.index else { continue };
+            if by_cg[j].index != Some(i) {
+                continue;
+            }
+            let cg = &surfaces[j].window;
+            let ax = &mut windows[i];
+            ax.id = cg.id;
+            ax.frame = cg.frame;
+            if ax.title.is_empty() {
+                ax.title.clone_from(&cg.title);
+            }
+            matched[i] = true;
+            used[j] = true;
+            progress = true;
         }
-        matched[i] = true;
-        used[j] = true;
+        if !progress {
+            break;
+        }
+    }
+    // Don't add duplicate CG-only cards for ambiguous AX candidates.
+    for (i, j, _) in pairs {
+        if !matched[i] {
+            used[j] = true;
+        }
     }
     // AX can expose just a subset. The remaining ordinary windows still
     // support previews and application-level activation.
@@ -186,6 +273,111 @@ mod tests {
             onscreen: true,
             normal: true,
         }
+    }
+
+    #[test]
+    fn loose_matching_requires_nonempty_unambiguous_titles_and_compatible_frames() {
+        for (title, other, x) in [
+            ("", "", 8.),
+            ("", "記事", 8.),
+            ("記事", "　", 8.),
+            ("記事", "記事の続き", 8.),
+            ("記事", "記事", 500.),
+        ] {
+            let wins = merge(vec![window(0, title, 0.)], vec![surface(5, other, x)]);
+            assert_eq!(wins[0].id, 0);
+        }
+        let mut ax = window(0, "", 0.);
+        ax.frame = Default::default();
+        assert_eq!(merge(vec![ax], vec![surface(5, "記事", 0.)])[0].id, 0);
+        let wins = merge(
+            vec![window(0, "記事", 0.)],
+            vec![
+                surface(5, "記事 — Chrome", 6.),
+                surface(6, "記事 — Chrome", 8.),
+            ],
+        );
+        assert_eq!(wins.len(), 1);
+        assert_eq!(wins[0].id, 0);
+    }
+
+    #[test]
+    fn browser_suffix_and_small_frame_drift_resolve_three_out_of_order_windows() {
+        let wins = merge(
+            vec![
+                window(0, "予定", 15.),
+                window(0, "記事 — Google Chrome", 115.),
+                window(0, "メール", 215.),
+            ],
+            vec![
+                surface(43, "メール - Google Chrome", 207.),
+                surface(41, "予定 – Google Chrome", 21.),
+                surface(42, "記事", 124.),
+            ],
+        );
+        assert_eq!(wins.iter().map(|w| w.id).collect::<Vec<_>>(), [41, 42, 43]);
+    }
+
+    #[test]
+    fn equal_evidence_on_either_side_never_picks_by_enumeration_order() {
+        let wins = merge(
+            vec![window(0, "同じページ", 20.)],
+            vec![
+                surface(44, "同じページ", 20.),
+                surface(45, "同じページ", 20.),
+            ],
+        );
+        assert_eq!(wins[0].id, 0);
+        let wins = merge(
+            vec![window(0, "同じページ", 20.), window(0, "同じページ", 20.)],
+            vec![surface(44, "同じページ", 20.)],
+        );
+        assert_eq!((wins[0].id, wins[1].id), (0, 0));
+    }
+
+    #[test]
+    fn distinct_frames_pair_changing_titles_without_extra_cards() {
+        let wins = merge(
+            vec![window(0, "進捗 30%", 0.), window(0, "未読 5件", 1000.)],
+            vec![surface(42, "未読 6件", 998.), surface(41, "進捗 31%", 2.)],
+        );
+        assert_eq!(wins.iter().map(|w| w.id).collect::<Vec<_>>(), [41, 42]);
+    }
+
+    #[test]
+    fn a_title_match_outranks_a_unique_frame_with_a_conflicting_title() {
+        let mut named = window(0, "B", 0.);
+        named.frame = Default::default();
+        let wins = merge(
+            vec![window(0, "A", 20.), named],
+            vec![surface(41, "B", 20.)],
+        );
+        assert_eq!((wins[0].id, wins[1].id), (0, 41));
+    }
+
+    #[test]
+    fn conflicting_titles_require_unique_frames_on_both_sides() {
+        let wins = merge(
+            vec![window(0, "A", 20.)],
+            vec![surface(41, "B", 20.), surface(42, "C", 20.)],
+        );
+        assert_eq!(wins[0].id, 0);
+        let wins = merge(
+            vec![window(0, "A", 20.), window(0, "B", 20.)],
+            vec![surface(41, "C", 20.)],
+        );
+        assert_eq!((wins[0].id, wins[1].id), (0, 0));
+    }
+
+    #[test]
+    fn identical_frames_do_not_pair_conflicting_titles_after_another_match() {
+        let wins = merge(
+            vec![window(0, "A", 20.), window(0, "B", 20.)],
+            vec![surface(41, "A", 20.), surface(42, "C", 20.)],
+        );
+        assert_eq!(wins[0].id, 41);
+        assert_eq!(wins[1].id, 0);
+        assert_eq!(wins[2].id, 42);
     }
 
     #[test]

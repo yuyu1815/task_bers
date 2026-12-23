@@ -114,7 +114,22 @@ fn overlap(b: &mut Bar) {
         b.left = now - Duration::from_secs(2);
         let expanded = b.bar.frame;
         assert!(b.auto_hide(false, now) && b.hidden);
+        assert!(!b.auto_hide(true, now) && b.hidden);
+        b.bar_mouse(1., 1., Pointer::Right, 0);
+        assert_eq!(b.fly, Fly::None);
+        b.key(Key::Start);
+        assert_eq!(b.fly, Fly::Start);
+        assert!(!b.auto_hide(false, now) && !b.hidden);
+        b.keyboard(53);
+        assert!(b.auto_hide(true, now) && b.hidden);
+        b.key(Key::Step(false));
+        assert_eq!(b.fly, Fly::Navigate);
+        b.keyboard(53);
+        assert!(b.auto_hide(true, now) && b.hidden);
+        b.covered = false;
+        b.config.auto_hide = true;
         assert!(b.auto_hide(true, now) && !b.hidden);
+        b.config.auto_hide = false;
         assert_eq!(b.bar.frame, expanded);
         let (x, y) = center(b.cell(Item::App(0)));
         let mut app = b.apps[0].clone();
@@ -176,7 +191,7 @@ pub(super) fn run(time: Date) {
         "Verified network selection, mixer reset and 19 variable previews on four edges at three resolutions"
     );
     println!(
-        "Verified tile editing, rename and cancel, power menu choices and edge reveal on four sides"
+        "Verified tile editing, power menu, covered keyboard access and normal auto-hide on four sides"
     );
 }
 

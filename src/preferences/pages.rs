@@ -1,5 +1,6 @@
 use super::*;
 use crate::menu;
+use tenbar::layout;
 use tenbar::model::{Edge, Search, Shortcut, WinKey};
 
 #[derive(Clone)]
@@ -74,6 +75,95 @@ impl Row {
     }
     pub fn active(&self) -> bool {
         !self.disabled && !matches!(self.kind, Kind::Section | Kind::Text)
+    }
+}
+
+fn bar_size(c: &tenbar::model::Config, screen: Rect) -> Row {
+    if !c.edge.vertical() {
+        let max = layout::max_rows(c, screen);
+        let mut rows: Vec<_> = (1..=max)
+            .map(|n| (format!("{n} 段"), Command::BarRows(n), n == c.bar_rows))
+            .collect();
+        if c.bar_rows > max {
+            rows.push((
+                format!("{} 段（この画面では {max} 段）", c.bar_rows),
+                Command::BarRows(c.bar_rows),
+                true,
+            ));
+        }
+        return Row::choice("タスク バーの段数", rows);
+    }
+    let min = layout::minimum_width(c) as u16;
+    let max = layout::max_width(c, screen) as u16;
+    let mut widths = vec![
+        0,
+        64,
+        80,
+        96,
+        112,
+        128,
+        160,
+        192,
+        224,
+        256,
+        320,
+        384,
+        448,
+        512,
+        max,
+        c.vertical_width,
+    ];
+    widths.sort_unstable();
+    widths.dedup();
+    Row::choice(
+        "タスク バーの幅",
+        widths
+            .into_iter()
+            .filter(|&w| w == 0 || w == c.vertical_width || (w > min && w <= max))
+            .map(|w| {
+                let label = if w == 0 {
+                    format!("標準（{min} pt）")
+                } else if !(min..=max).contains(&w) {
+                    format!("{w} pt（この画面では {} pt）", w.clamp(min, max))
+                } else {
+                    format!("{w} pt")
+                };
+                (label, Command::VerticalWidth(w), w == c.vertical_width)
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn size_choices_use_the_selected_edge_and_keep_custom_saved_values() {
+    let screen = r(-1200., 0., 1200., 800.);
+    for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        let c = tenbar::model::Config {
+            edge,
+            bar_rows: 12,
+            vertical_width: 133,
+            ..Default::default()
+        };
+        let Kind::Choice(items, selected) = bar_size(&c, screen).kind else {
+            panic!()
+        };
+        if edge.vertical() {
+            assert!(matches!(items[selected].1, Command::VerticalWidth(133)));
+            assert!(matches!(items[0].1, Command::VerticalWidth(0)));
+            assert!(
+                items
+                    .iter()
+                    .any(|(_, cmd)| matches!(cmd, Command::VerticalWidth(96)))
+            );
+            assert!(matches!(
+                items.last().unwrap().1,
+                Command::VerticalWidth(600)
+            ));
+        } else {
+            assert!(matches!(items[selected].1, Command::BarRows(12)));
+            assert!(matches!(items[1].1, Command::BarRows(2)));
+            assert_eq!(items.len(), 11);
+        }
     }
 }
 
@@ -207,9 +297,8 @@ impl Preferences {
                     ));
                 }
                 let mut rows = vec![
-                    Row::switch("タスク バーをロックする", c.locked, Lock),
                     Row::switch(
-                        "デスクトップ モードでタスク バーを自動的に隠す",
+                        "タスク バーを自動的に隠す（画面の端で表示）",
                         c.auto_hide,
                         Auto,
                     ),
@@ -233,21 +322,32 @@ impl Preferences {
                             .map(|(name, e)| (name.into(), Command::Edge(e), e == c.edge))
                             .collect(),
                     ),
+                    bar_size(c, b.screen),
+                    Row::text("バーの位置と大きさはここで変更できます。ドラッグでは変わりません。"),
                     Row::section("通知領域"),
                     Row::open(Page::Icons),
                     Row::open(Page::System),
                     Row::open(Page::Extras),
                     Row::section("マルチ ディスプレイ"),
                     Row::choice("タスク バーを表示するディスプレイ", displays),
-                    Row::section("最大化したウィンドウ"),
-                    Row::switch("窓と重なるときだけバーを隠す", c.hide_maximized, Maximized),
-                    Row::text("画面の端にマウスを合わせるとバーが戻ります。"),
-                    Row::switch("最大化した窓をバー内に収める", c.fit_windows, Fit)
+                    Row::section("窓とバーの重なり"),
+                    Row::switch(
+                        "最大化した窓と重なったらバーを隠す",
+                        c.hide_maximized,
+                        Maximized,
+                    ),
+                    Row::text("最大化・フルスクリーンで隠れたときは、画面の端では開きません。"),
+                    Row::text("Ctrl ＋ Esc または ⌘ 単押しでスタートを開けます。"),
+                    Row::switch("バーに重なる分割窓を縮める", c.fit_tiled, FitTiled)
+                        .disabled(!b.ax && !c.fit_tiled),
+                    Row::text("左右半分や四分割の窓を、バーに重なる分だけ小さくします。"),
+                    Row::switch("手前の最大化した窓を縮める", c.fit_windows, Fit)
                         .disabled(!b.ax && !c.fit_windows),
+                    Row::text("自動非表示がオンのときは、窓の大きさを変えません。"),
                 ];
                 if !b.ax {
                     rows.push(Row::link(
-                        "窓の調整に必要なアクセシビリティを開く",
+                        "アクセシビリティを開く（窓の調整は未許可）",
                         Hit::Access,
                     ));
                 }
@@ -317,6 +417,8 @@ impl Preferences {
                     &format!("アクセシビリティを開く　{}", status(b.ax)),
                     Hit::Access,
                 ),
+                Row::text("画像が一度取れなくても、前の画像を表示してもう一度試します。"),
+                Row::text("プレビューを閉じると、画像は消えます。"),
             ],
             Page::Keys => {
                 let mut rows = vec![
@@ -372,7 +474,9 @@ impl Preferences {
                 ),
                 Row::text("⌘ の単押しに使います。押した文字は保存しません。"),
                 Row::link(&format!("アクセシビリティ　{}", status(b.ax)), Hit::Access),
-                Row::text("窓の切り替え・最小化・閉じる操作やメニューバーの連携に使います。"),
+                Row::text(
+                    "窓の切り替え・サイズ調整・最小化・閉じる操作やメニューバーの連携に使います。",
+                ),
                 Row::link(&format!("画面収録　{}", status(b.capture)), Hit::Capture),
                 Row::text("プレビュー画像の表示に使います。画像は保存しません。"),
                 Row::section("起動"),

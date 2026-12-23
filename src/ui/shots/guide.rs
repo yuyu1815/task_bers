@@ -36,24 +36,54 @@ fn compact_bar(s: &mut Scene, bar: &mut Bar, x: f64, y: f64, width: f64) {
     bar.config.search = tenbar::model::Search::Icon;
     bar.layout();
     s.image(r(x, y, width, 40.), bar.bar.illustration());
-    let button = bar.cell(Item::App(0));
-    s.border(r(x + button.x, y, button.w, button.h), GOLD, 2.);
 }
 
 fn maximized(bar: &mut Bar) {
     let page = r(0., 0., 584., 528.);
     let mut s = Scene::default();
     s.fill(page, PAPER);
-    caption(&mut s, 22., 19., "1", "最大化した窓の下端まで使う");
-    s.fill(r(22., 62., 540., 148.), WHITE);
-    s.detail(38., 68., r(334., 534., 488., 141.), shot("taskbar-area"));
-    s.fill(r(22., 211., 540., 3.), BLUE);
-    caption(&mut s, 22., 234., "2", "画面の端へ → バーが戻る");
-    s.fill(r(22., 276., 540., 230.), 0x386391);
-    s.image(r(32., 288., 419., 178.), shot("hover"));
+    caption(&mut s, 22., 19., "1", "最大化・フルスクリーン");
+    s.fill(r(22., 62., 540., 154.), 0x113552);
+    s.center(
+        r(22., 70., 540., 38.),
+        "画面の端にマウスを動かしても、バーは隠れたまま",
+        WHITE,
+        17.,
+    );
+    s.fill(r(53., 122., 138., 42.), WHITE);
+    s.center(r(53., 122., 138., 42.), "Ctrl ＋ Esc", INK, 18.);
+    s.glyph("right", r(215., 133., 20., 20.), GOLD);
+    s.glyph("start", r(260., 132., 22., 22.), WHITE);
+    s.text(r(295., 122., 225., 42.), "スタートを開く", WHITE, 20.);
+    s.center(
+        r(22., 171., 540., 39.),
+        "⌘ 単押しでも開けます。Esc で閉じると、再び隠れます。",
+        WHITE,
+        15.,
+    );
+    caption(&mut s, 22., 236., "2", "左右半分・四分割");
+    s.fill(r(22., 280., 540., 186.), 0x386391);
+    for (a, label) in [
+        (r(22., 280., 267., 186.), "左半分"),
+        (r(295., 280., 267., 96.), "右上"),
+        (r(295., 382., 267., 84.), "右下"),
+    ] {
+        s.fill(a, WHITE);
+        s.fill(a.at(0., 0., a.w, 32.), 0xcce7fa);
+        s.text(a.at(12., 0., a.w - 24., 32.), label, INK, 15.);
+        s.center(
+            a.at(0., 32., a.w, a.h - 32.),
+            if a.y + a.h == 466. {
+                "バーの上まで縮める"
+            } else {
+                "そのまま"
+            },
+            BLUE,
+            17.,
+        );
+        s.border(a, BLUE, 1.);
+    }
     compact_bar(&mut s, bar, 22., 466., 540.);
-    s.glyph("down", r(486., 335., 32., 32.), WHITE);
-    s.glyph("down", r(486., 356., 32., 32.), WHITE);
     save("maximized", s, page);
 }
 
@@ -114,7 +144,7 @@ pub(super) fn render(bar: &mut Bar) {
         (416., 100., "2", "アプリごとの音量"),
         (804., 100., "3", "歯車でコントロール センター"),
         (804., 538., "4", "電池のマークで残り時間"),
-        (28., 684., "5", "画面端でバーを再表示"),
+        (28., 684., "5", "最大化中はキーで呼び出す"),
         (493., 684., "6", "スタートでタイルを編集"),
         (874., 684., "7", "電源から再起動"),
     ] {
@@ -140,11 +170,12 @@ pub(super) fn render(bar: &mut Bar) {
     s.image(r(804., 143., 368., 374.), shot("control"));
     s.detail(804., 580., r(0., 6., 360., 67.), shot("battery"));
     s.fill(r(28., 664., 1144., 1.), 0xcbdce9);
-    s.image(r(28., 728., 419., 178.), shot("hover"));
+    s.detail(28., 740., r(0., 472., 419., 166.), shot("start"));
     compact_bar(&mut s, bar, 28., 906., 419.);
+    s.border(r(28., 906., 48., 40.), GOLD, 2.);
     s.text(
         r(28., 961., 435., 36.),
-        "アイコンに合わせて窓を選択、右クリックでメニュー",
+        "Ctrl ＋ Esc または ⌘ 単押しでスタートを開く",
         INK,
         15.,
     );

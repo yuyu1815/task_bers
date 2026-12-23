@@ -30,6 +30,8 @@ pub enum Command {
     Action(Hit),
     Edge(Edge),
     Display(u32),
+    BarRows(u8),
+    VerticalWidth(u16),
     Win(WinKey),
     Search(Search),
     Language(String),
@@ -552,11 +554,6 @@ impl Bar {
             self.action_row("デスクトップを表示", Hit::Desktop),
             self.row("ほかのアプリを隠す", Command::HideOthers, false),
             Row::sep(),
-            self.row(
-                "タスク バーを固定する",
-                Command::Action(Hit::Toggle(Lock)),
-                self.config.locked,
-            ),
             self.action_row("タスク バーの設定", Hit::Settings)
                 .icon("settings"),
             Row::sep(),
@@ -582,6 +579,7 @@ impl Bar {
             Fullscreen => &mut c.hide_fullscreen,
             Maximized => &mut c.hide_maximized,
             Fit => &mut c.fit_windows,
+            FitTiled => &mut c.fit_tiled,
             Added => &mut c.show_added,
             Light => &mut c.light,
             Transparent => &mut c.transparent,
@@ -592,20 +590,20 @@ impl Bar {
             Labels => &mut c.labels,
             Seconds => &mut c.seconds,
             View => &mut c.show_view,
-            Lock => &mut c.locked,
         };
-        if k == Fit && !*flag {
-            if !self.ax {
-                self.message("アクセシビリティを許可してから設定できます");
-                return;
-            }
-            if !mac::confirm(
+        if matches!(k, Fit | FitTiled) && !*flag && !self.ax {
+            self.message("アクセシビリティを許可してから設定できます");
+            return;
+        }
+        if k == Fit
+            && !*flag
+            && !mac::confirm(
                 "最大化した窓を調整しますか？",
                 "バーに重なる手前の最大化した窓を縮めます。手で移動した窓やフルスクリーンは対象外です。自動非表示の間は調整しません。",
                 "有効にする",
-            ) {
-                return;
-            }
+            )
+        {
+            return;
         }
         *flag = !*flag;
         if self.fly == Fly::Actions {
@@ -620,6 +618,8 @@ impl Bar {
             None => return,
             Edge(e) => self.config.edge = e,
             Display(id) => self.config.display = id,
+            BarRows(n) => self.config.bar_rows = n,
+            VerticalWidth(w) => self.config.vertical_width = w,
             Win(w) => {
                 self.config.win_key = w;
                 self.have_keys = keys::listen(w)

@@ -108,6 +108,7 @@ pub enum OptionKey {
     Fullscreen,
     Maximized,
     Fit,
+    FitTiled,
     Added,
     Light,
     Transparent,
@@ -118,13 +119,78 @@ pub enum OptionKey {
     Labels,
     Seconds,
     View,
-    Lock,
 }
 #[derive(Clone)]
 pub struct Card {
     pub app: App,
     pub window: Option<Window>,
 }
+fn pointer_on_bar(frame: Rect, hidden: bool, covered: bool, x: f64, y: f64) -> bool {
+    !(hidden && covered) && frame.touches_bar(x, y)
+}
+
+fn should_hide(
+    hidden: bool,
+    covered: bool,
+    auto: bool,
+    inside: bool,
+    busy: bool,
+    away: Duration,
+) -> bool {
+    // An explicit invocation (including keyboard navigation) lasts until
+    // the flyout closes. The two-point strip only reveals normal auto-hide.
+    !busy && (covered || auto && !inside && (hidden || away > Duration::from_millis(850)))
+}
+
+#[test]
+fn covered_strip_is_inert_but_keyboard_flyouts_stay_visible() {
+    let strip = r(-1200., 0., 1200., 2.);
+    assert!(!pointer_on_bar(strip, true, true, 0., 0.));
+    for auto in [false, true] {
+        assert!(should_hide(true, true, auto, true, false, Duration::ZERO));
+        assert!(!should_hide(
+            false,
+            true,
+            auto,
+            false,
+            true,
+            Duration::from_secs(2)
+        ));
+        assert!(should_hide(false, true, auto, true, false, Duration::ZERO));
+    }
+}
+
+#[test]
+fn ordinary_auto_hide_waits_then_reveals_at_the_edge() {
+    let strip = r(-1200., 0., 1200., 2.);
+    assert!(pointer_on_bar(strip, true, false, 0., 0.));
+    assert!(!should_hide(
+        false,
+        false,
+        true,
+        false,
+        false,
+        Duration::from_millis(850)
+    ));
+    assert!(should_hide(
+        false,
+        false,
+        true,
+        false,
+        false,
+        Duration::from_millis(851)
+    ));
+    assert!(!should_hide(true, false, true, true, false, Duration::ZERO));
+    assert!(!should_hide(
+        true,
+        false,
+        false,
+        false,
+        false,
+        Duration::ZERO
+    ));
+}
+
 pub struct Bar {
     pub config: Config,
     pub preferences: Option<Box<crate::preferences::Preferences>>,
@@ -151,15 +217,15 @@ pub struct Bar {
     pub hot: Option<Hit>,
     pub drag: Option<(String, usize)>,
     pub down: Option<(Item, f64, f64)>,
-    resize_offset: Option<f64>,
     popup_down: Option<Hit>,
     pub(crate) panel_focus: Option<Hit>,
     pub fly: Fly,
     pub anchor: Option<Item>,
     pub tip: String,
     pub cards: Vec<Card>,
-    pub images: HashMap<u32, Id>,
+    pub(crate) images: previews::Images<Id>,
     receiver: Option<previews::Batch>,
+    preview_ids: Option<Receiver<Vec<previews::Identity>>>,
     peek_layer: Option<peek::Layer>,
     pub query: String,
     pub results: Vec<App>,
@@ -256,15 +322,15 @@ impl Bar {
             hot: None,
             drag: None,
             down: None,
-            resize_offset: None,
             popup_down: None,
             panel_focus: None,
             fly: Fly::None,
             anchor: None,
             tip: String::new(),
             cards: vec![],
-            images: HashMap::new(),
+            images: Default::default(),
             receiver: None,
+            preview_ids: None,
             peek_layer: None,
             query: String::new(),
             results: vec![],
@@ -339,20 +405,39 @@ impl Bar {
             .map(|d| d.2)
             .unwrap_or(r(0., 0., 1024., 720.))
     }
+    fn update_screen(&mut self, notified: bool) {
+        let screen = Self::screen(&self.config);
+        // Only defer a temporary menu-bar change during polling. A screen
+        // notification can also mean a resolution change or a disconnection.
+        if !notified
+            && self.fly != Fly::None
+            && (screen.x, screen.y, screen.w) == (self.screen.x, self.screen.y, self.screen.w)
+            && screen.h != self.screen.h
+        {
+            return;
+        }
+        // AppKit can move the panel even when our cached screen is unchanged.
+        self.bar.refresh_frame();
+        if screen != self.screen
+            || self.bar.frame != layout::frame(&self.config, screen, self.hidden)
+        {
+            self.dismiss();
+            self.screen = screen;
+            self.work_area.pause();
+            self.last_mouse = None;
+            self.checked_windows = Instant::now() - Duration::from_secs(1);
+            self.layout();
+        }
+    }
     pub fn run(&mut self) {
         self.bar
             .material(self.config.light, self.config.transparent);
         self.timer = Some(self.bar.timer());
-        (self.covered, self.window_counts) =
-            windows::overview(self.active, &self.config, self.bar.frame);
+        self.check_windows(Instant::now());
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(&self.config.shortcuts);
         self.draw_bar();
         self.note_active(self.active);
-        self.bar.grip(
-            layout::grip(&self.config, self.bar.frame),
-            self.config.edge.vertical(),
-        );
         self.bar.show(false);
     }
     pub fn icon(&mut self, path: &str) -> Id {
@@ -385,24 +470,23 @@ impl Bar {
             self.bar
                 .material(self.config.light, self.config.transparent)
         }
-        if !self.config.fit_windows || self.config.auto_hide {
-            self.work_area.restore()
+        self.work_area.configure(&self.config);
+        if self.hidden {
+            self.work_area.pause();
         }
         self.bar.fullscreen_strip(self.hidden && self.covered);
         self.bar
             .set(layout::frame(&self.config, self.screen, self.hidden));
-        self.bar.grip(
-            layout::grip(&self.config, self.bar.frame),
-            self.config.edge.vertical(),
-        );
         self.regroup();
         self.draw_bar();
     }
     pub fn save(&mut self) {
         self.dismiss();
-        self.hidden = false;
-        self.screen = Self::screen(&self.config);
-        self.covered = false;
+        self.work_area.pause();
+        self.hidden = self.covered;
+        if !self.demo {
+            self.screen = Self::screen(&self.config);
+        }
         self.checked_windows = Instant::now() - Duration::from_secs(1);
         self.check_permissions = Instant::now() - Duration::from_secs(3);
         self.layout();
@@ -470,6 +554,7 @@ impl Bar {
             self.cards.clear();
             self.peek_layer = None;
             self.images.clear();
+            self.preview_ids = None;
             self.receiver = None;
             self.hits.clear();
             self.query.clear();
@@ -518,6 +603,7 @@ impl Bar {
         });
     }
     pub fn open(&mut self, fly: Fly, item: Item, focus: bool) {
+        self.work_area.pause();
         if self.hidden {
             self.hidden = false;
             self.layout()
@@ -914,36 +1000,31 @@ impl Bar {
         self.popup_down.is_some()
             || self.down.is_some()
             || self.indicator_held()
-            || self.bar.frame.touches_bar(x, y)
+            || pointer_on_bar(self.bar.frame, self.hidden, self.covered, x, y)
             || (self.fly != Fly::Navigate && self.pop.frame.contains(x, y))
             || self.menu.tracking(x, y)
     }
 
     fn auto_hide(&mut self, inside: bool, now: Instant) -> bool {
-        if self.hidden && inside {
-            self.hidden = false;
-            self.layout();
-            // Re-evaluate the stationary pointer against the expanded
-            // cells, even if it hasn't moved since the reveal.
-            self.last_mouse = None;
-            self.hover = None;
-            self.hover_done = false;
-            return true;
+        let busy = self.fly != Fly::None || self.down.is_some() || self.indicator_held();
+        let hidden = should_hide(
+            self.hidden,
+            self.covered,
+            self.config.auto_hide,
+            inside,
+            busy,
+            now.saturating_duration_since(self.left),
+        );
+        if hidden == self.hidden {
+            return false;
         }
-        if !self.hidden
-            && !inside
-            && (self.config.auto_hide || self.covered)
-            && self.fly == Fly::None
-            && self.down.is_none()
-            && !self.indicator_held()
-            && now.saturating_duration_since(self.left) > Duration::from_millis(850)
-        {
-            self.hidden = true;
-            self.hover = None;
-            self.layout();
-            return true;
-        }
-        false
+        self.hidden = hidden;
+        // Re-evaluate even a stationary pointer after the frame changes.
+        self.hover = None;
+        self.last_mouse = None;
+        self.hover_done = false;
+        self.layout();
+        true
     }
 
     fn check_windows(&mut self, now: Instant) {
@@ -951,24 +1032,23 @@ impl Bar {
         // Test overlap against the expanded bar, even when we're only
         // showing the two-point reveal strip. Otherwise it oscillates.
         let bar = layout::frame(&self.config, self.screen, false);
-        if self.config.fit_windows
-            && !self.config.auto_hide
-            && self.ax
+        let scan = windows::overview(self.active, &self.config, bar, self.ax);
+        let allowed = self.ax
+            && !self.hidden
             && self.fly == Fly::None
             && self.down.is_none()
             && !self.indicator_held()
-        {
-            self.work_area.update(&self.config, bar, self.active);
-        }
-        let (covered, counts) = windows::overview(self.active, &self.config, bar);
-        let redraw = self.window_counts != counts;
-        self.window_counts = counts;
+            && objc2_app_kit::NSEvent::pressedMouseButtons() == 0;
+        let covered = self.work_area.update(&self.config, &scan, allowed);
+        let redraw = self.window_counts != scan.counts;
+        self.window_counts = scan.counts;
         if self.covered != covered {
             self.covered = covered;
-            if !covered && !self.config.auto_hide {
-                self.hidden = false;
+            // Update click-through even when switching between hidden states.
+            let (x, y) = mac::mouse();
+            if !self.auto_hide(self.bar.frame.touches_bar(x, y), now) {
+                self.layout();
             }
-            self.layout();
         } else if redraw {
             self.draw_bar();
         }
@@ -978,7 +1058,7 @@ impl Bar {
         let (x, y) = mac::mouse();
         let b = self.bar.frame;
         let p = self.pop.frame;
-        let inside = b.touches_bar(x, y);
+        let inside = pointer_on_bar(b, self.hidden, self.covered, x, y);
         let in_pop = !matches!(self.fly, Fly::None | Fly::Navigate) && p.contains(x, y);
         if inside || in_pop {
             self.left = now
@@ -990,8 +1070,8 @@ impl Bar {
             && let Some(timer) = &self.timer
         {
             unsafe {
-                // A click-through strip receives no mouseEntered: event.
-                let delay = if self.hidden {
+                // Only ordinary auto-hide needs to watch for edge entry.
+                let delay = if self.hidden && !self.covered {
                     0.08f64
                 } else if idle {
                     0.46
@@ -1055,7 +1135,8 @@ impl Bar {
         if self.fly == Fly::Jump {
             self.track_menu(x, y);
         }
-        if self.fly == Fly::None
+        if inside
+            && self.fly == Fly::None
             && !self.hover_done
             && self.down.is_none()
             && !self.indicator_held()
@@ -1205,18 +1286,7 @@ impl Bar {
             self.check_permissions = now;
             self.bar
                 .material(self.config.light, self.config.transparent);
-            let screen = Self::screen(&self.config);
-            // macOS can reveal the menu bar while a full-screen flyout
-            // is being used. Don't cancel the gesture on a height change.
-            if screen != self.screen
-                && (self.fly == Fly::None
-                    || (screen.x, screen.y, screen.w)
-                        != (self.screen.x, self.screen.y, self.screen.w))
-            {
-                self.dismiss();
-                self.screen = screen;
-                self.layout()
-            }
+            self.update_screen(false);
             let before = (self.ax, self.capture, self.have_keys, self.login);
             let trusted = windows::trusted();
             if self.ax && !trusted {
@@ -1333,6 +1403,7 @@ impl Bar {
     }
     fn navigate(&mut self, tray: bool, reverse: bool) {
         if self.fly != Fly::Navigate {
+            self.work_area.pause();
             self.dismiss();
             if self.hidden {
                 self.hidden = false;
@@ -1924,6 +1995,9 @@ impl Bar {
         }
     }
     fn bar_mouse(&mut self, x: f64, y: f64, kind: Pointer, mods: usize) {
+        if self.hidden && self.covered {
+            return;
+        }
         if self.indicator_pointer(false, x, y, kind) {
             return;
         }
@@ -1933,37 +2007,10 @@ impl Bar {
                 if self.fly == Fly::Tip {
                     self.dismiss()
                 }
-                let f = self.bar.frame;
-                if layout::grip(&self.config, f).is_some_and(|g| g.contains(x, y)) {
-                    self.dismiss();
-                    self.resize_offset = Some(match self.config.edge {
-                        Edge::Left => f.w - x,
-                        Edge::Right => x,
-                        Edge::Bottom => y,
-                        Edge::Top => f.h - y,
-                    });
-                    self.down = Some((Item::Overflow, x, y));
-                    return;
-                }
-                self.resize_offset = None;
                 self.down = Some((item.unwrap_or(Item::Overflow), x, y));
                 self.draw_bar()
             }
             Pointer::Drag => {
-                if let Some(offset) = self.resize_offset {
-                    let frame = self.bar.frame;
-                    let (mut mx, mut my) = (frame.x + x, frame.y + frame.h - y);
-                    match self.config.edge {
-                        Edge::Left => mx += offset,
-                        Edge::Right => mx -= offset,
-                        Edge::Bottom => my += offset,
-                        Edge::Top => my -= offset,
-                    }
-                    if layout::resize(&mut self.config, self.screen, mx, my) {
-                        self.layout()
-                    }
-                    return;
-                }
                 if let Some((Item::App(i), x0, y0)) = self.down
                     && (x - x0).abs() + (y - y0).abs() > 5.
                     && let Some(app) = self.apps.get(i)
@@ -1990,11 +2037,6 @@ impl Bar {
             }
             Pointer::Up => {
                 let down = self.down.take();
-                if self.resize_offset.take().is_some() {
-                    self.persist();
-                    self.draw_bar();
-                    return;
-                }
                 if let Some((path, to)) = self.drag.take() {
                     if r(0., 0., self.bar.frame.w, self.bar.frame.h).contains(x, y)
                         && !self.drop_indicator(&path, item)
@@ -2012,22 +2054,6 @@ impl Bar {
                                 self.running_order.reorder(&mut self.apps, pins, index, to);
                             }
                         }
-                    }
-                } else if !self.config.locked
-                    && let Some((Item::Overflow, px, py)) = down
-                    && self.item_at(px, py).is_none()
-                    && (x - px).abs() + (y - py).abs() > 5.
-                {
-                    let (mx, my) = mac::mouse();
-                    let displays = mac::screens();
-                    if let Some((id, edge)) = displays.iter().find_map(|(id, _, screen)| {
-                        layout::nearest_edge(*screen, mx, my).map(|edge| (*id, edge))
-                    }) {
-                        if self.config.display != 0 || displays.first().is_none_or(|s| s.0 != id) {
-                            self.config.display = id;
-                        }
-                        self.config.edge = edge;
-                        self.save();
                     }
                 } else if let Some(i) = item
                     && let Some((d, px, py)) = down
@@ -2073,10 +2099,19 @@ impl Bar {
     }
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::DropApp(path) => self.pin_drop(path),
+            Event::DropApp(path) => {
+                if !(self.hidden && self.covered) {
+                    self.pin_drop(path);
+                }
+            }
             Event::Workspace => {
                 self.workspace_dirty = true;
                 self.tick()
+            }
+            Event::Screens => {
+                self.work_area.pause();
+                self.update_screen(true);
+                self.refresh_preferences();
             }
             Event::Tick => {
                 self.tick();
@@ -2091,6 +2126,7 @@ impl Bar {
                 }
             }
             Event::Outside => {
+                self.work_area.pause();
                 self.clear_indicator_drag();
                 self.dismiss();
             }
@@ -2161,7 +2197,8 @@ fn check_size(own: &Window, detail: bool) -> Result<(f64, f64), String> {
     }
     loop {
         match rx.try_recv() {
-            Ok((n, img)) => {
+            Ok((_, Err(reason))) => return Err(format!("ScreenCaptureKit: {reason:?}")),
+            Ok((n, Ok(img))) => {
                 assert_eq!(own.id, n);
                 let native = img.ns_image();
                 let size: objc2_foundation::NSSize = unsafe { objc2::msg_send![&*native, size] };

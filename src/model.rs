@@ -103,6 +103,7 @@ pub struct Config {
     pub hide_fullscreen: bool,
     pub hide_maximized: bool,
     pub fit_windows: bool,
+    pub fit_tiled: bool,
     pub show_view: bool,
     pub show_added: bool,
     pub light: bool,
@@ -118,6 +119,7 @@ pub struct Config {
     pub win_combos: bool,
     pub shortcuts: Vec<Shortcut>,
     pub seconds: bool,
+    // Round-trip the legacy setting. Bar geometry no longer depends on it.
     pub locked: bool,
 }
 impl Default for Config {
@@ -157,6 +159,7 @@ impl Default for Config {
             hide_fullscreen: true,
             hide_maximized: true,
             fit_windows: false,
+            fit_tiled: true,
             show_view: true,
             show_added: true,
             light: false,
@@ -231,6 +234,22 @@ impl Config {
     pub fn reorder(&mut self, path: String, index: usize) {
         self.pins.retain(|p| *p != path);
         self.pins.insert(index.min(self.pins.len()), path);
+    }
+}
+
+#[test]
+fn old_json_enables_tiling_independently_of_maximized_windows() {
+    for legacy in [false, true] {
+        let mut c: Config = serde_json::from_value(serde_json::json!({
+            "locked": false, "fit_windows": legacy, "edge": "Right", "vertical_width": 133
+        }))
+        .unwrap();
+        assert!(c.fit_tiled);
+        assert_eq!(c.fit_windows, legacy);
+        assert_eq!((c.edge, c.vertical_width), (Edge::Right, 133));
+        c.fit_tiled = false;
+        let saved: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(saved, c);
     }
 }
 

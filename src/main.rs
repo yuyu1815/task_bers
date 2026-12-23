@@ -35,6 +35,7 @@ enum Event {
     Text,
     Tick,
     Workspace,
+    Screens,
     DropApp(String),
     Outside,
 }

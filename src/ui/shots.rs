@@ -469,11 +469,13 @@ fn window_examples(bar: &mut Bar, examples: [Id; 2]) {
     bar.dismiss();
     bar.open(Fly::View, Item::View, false);
     bar.cards = cards.clone();
-    bar.images = HashMap::from([(1, examples[0].clone()), (2, examples[1].clone())]);
+    bar.images.update(1, Ok(examples[0].clone()));
+    bar.images.update(2, Ok(examples[1].clone()));
     bar.draw_popup();
     bar.pop.snapshot("target/shots/view.png");
     bar.preview(0, cards, false);
-    bar.images = HashMap::from([(1, examples[0].clone()), (2, examples[1].clone())]);
+    bar.images.update(1, Ok(examples[0].clone()));
+    bar.images.update(2, Ok(examples[1].clone()));
     bar.hot = Some(Hit::Card(0));
     bar.draw_popup();
     let mut layer = Panel::preview_layer();
@@ -534,34 +536,51 @@ fn resize_checks(time: Date) {
             a
         })
         .collect();
-    for (edge, x, y, to_x, to_y) in [
-        (Edge::Bottom, 490., 2., 490., -38.),
-        (Edge::Top, 490., 78., 490., 118.),
-        (Edge::Left, 62., 202., 158., 202.),
-        (Edge::Right, 2., 202., -38., 202.),
-    ] {
+    for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
         bar.config.edge = edge;
         bar.layout();
-        bar.bar_mouse(x, y, Pointer::Down, 0);
-        assert!(bar.resize_offset.is_some());
-        bar.bar_mouse(to_x, to_y, Pointer::Drag, 0);
-        bar.bar_mouse(to_x, to_y, Pointer::Up, 0);
-        assert!(bar.down.is_none() && bar.resize_offset.is_none());
-        assert_eq!(bar.search_box(), None);
-        let f = bar.bar.frame;
-        match edge {
-            Edge::Bottom => {
-                assert_eq!(f.h, 80.);
-                bar.bar.snapshot("target/shots/resize.png")
-            }
-            Edge::Top => assert_eq!(f.h, 120.),
-            Edge::Left => assert_eq!(f.w, 160.),
-            Edge::Right => assert_eq!(f.w, 200.),
+        let frame = bar.bar.frame;
+        let (x, y) = match edge {
+            Edge::Bottom => (490., 2.),
+            Edge::Top => (490., frame.h - 2.),
+            Edge::Left => (frame.w - 2., 202.),
+            Edge::Right => (2., 202.),
         };
-        assert_eq!(bar.config.edge, edge);
+        let before = bar.config.clone();
+        bar.bar_mouse(x, y, Pointer::Down, 0);
+        bar.bar_mouse(-30., -40., Pointer::Drag, 0);
+        bar.bar_mouse(-30., -40., Pointer::Up, 0);
+        assert!(bar.down.is_none());
+        assert_eq!(bar.bar.frame, frame);
+        assert_eq!(bar.config, before);
     }
-    assert_eq!(bar.config.vertical_width, 200);
-    assert_eq!(bar.config.bar_rows, 3);
+    bar.config.edge = Edge::Bottom;
+    bar.config.bar_rows = 2;
+    bar.layout();
+    assert_eq!(bar.bar.frame.h, 80.);
+    assert_eq!(bar.search_box(), None);
+    bar.bar.snapshot("target/shots/resize.png");
+
+    bar.running.clear();
+    bar.layout();
+    let frame = bar.bar.frame;
+    let before = bar.config.clone();
+    assert_eq!(bar.item_at(500., 55.), None);
+    bar.bar_mouse(500., 55., Pointer::Down, 0);
+    bar.bar_mouse(0., -300., Pointer::Drag, 0);
+    bar.bar_mouse(0., -300., Pointer::Up, 0);
+    assert_eq!(bar.config, before);
+    assert_eq!(bar.bar.frame, frame);
+
+    // The same gestures still move a pinned app into another slot.
+    let first = bar.cell(Item::App(0));
+    let second = bar.cell(Item::App(1));
+    let (x, y) = (second.x + second.w - 2., second.y + second.h / 2.);
+    bar.bar_mouse(first.x + 5., first.y + 2., Pointer::Down, 0);
+    bar.bar_mouse(x, y, Pointer::Drag, 0);
+    bar.bar_mouse(x, y, Pointer::Up, 0);
+    assert_eq!(bar.config.pins[1], before.pins[0]);
+    assert_eq!(bar.bar.frame, frame);
 }
 fn start_resize_checks(bar: &mut Bar) {
     bar.dismiss();

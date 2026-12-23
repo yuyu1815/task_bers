@@ -5,7 +5,7 @@ use crate::{
     mac,
     paint::Scene,
     panel::Panel,
-    windows::{self, Preview},
+    windows::{self, CaptureError, Preview},
 };
 use std::{
     sync::mpsc::{self, Receiver},
@@ -18,8 +18,8 @@ const REFRESH: Duration = Duration::from_millis(850);
 pub(super) struct Layer {
     id: u32,
     next: Instant,
-    last_image: Instant,
-    receiver: Option<Receiver<Preview>>,
+    missed: bool,
+    receiver: Option<(Instant, Receiver<Preview>)>,
     panel: Option<Panel>,
 }
 impl Drop for Layer {
@@ -47,7 +47,7 @@ impl Bar {
         let card = self.cards.get(*i)?;
         let win = card.window.as_ref()?;
         (!card.app.hidden
-            && self.images.contains_key(&win.id)
+            && self.images.get(&win.id).is_some()
             && !win.minimized
             && win.frame.w > 0.
             && win.frame.h > 0.)
@@ -68,16 +68,16 @@ impl Bar {
             self.peek_layer = Some(Layer {
                 id: win.id,
                 next: now + DWELL,
-                last_image: now,
+                missed: false,
                 receiver: None,
                 panel: None,
             });
             return;
         }
         let layer = self.peek_layer.as_mut().unwrap();
-        if let Some(rx) = &layer.receiver {
+        if let Some((sent, rx)) = &layer.receiver {
             match rx.try_recv() {
-                Ok((id, img)) if id == win.id => {
+                Ok((id, Ok(img))) if id == win.id => {
                     layer.receiver = None;
                     let Some((screen, window)) = mac::primary_height().and_then(|height| {
                         peek_display(height, mac::screens().into_iter().map(|v| v.2), win.frame)
@@ -89,20 +89,34 @@ impl Bar {
                     panel.set(screen);
                     panel.update(surface(screen, window, img.ns_image()));
                     panel.show(false);
-                    layer.last_image = now;
+                    layer.missed = false;
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
-                _ => layer.receiver = None,
+                Ok((_, Err(CaptureError::Permission))) => {
+                    self.capture_denied();
+                    return;
+                }
+                Ok((id, Err(reason))) if !reason.temporary() => {
+                    self.peek_layer = None;
+                    self.images.update(id, Err(reason));
+                    self.draw_popup();
+                    return;
+                }
+                Err(mpsc::TryRecvError::Empty)
+                    if now.saturating_duration_since(*sent) < Duration::from_secs(3) => {}
+                _ if layer.missed => {
+                    self.peek_layer = None;
+                    return;
+                }
+                _ => {
+                    layer.missed = true;
+                    layer.receiver = None;
+                }
             }
-        }
-        if now.duration_since(layer.last_image) > Duration::from_secs(3) {
-            self.peek_layer = None;
-            return;
         }
         if now >= layer.next && layer.receiver.is_none() {
             let (tx, rx) = mpsc::channel();
             windows::peek(self.cards[i].app.pid, win, tx);
-            layer.receiver = Some(rx);
+            layer.receiver = Some((now, rx));
             layer.next = now + REFRESH;
         }
     }

@@ -44,6 +44,22 @@ pub fn mouse() -> (f64, f64) {
         (p.x, p.y)
     }
 }
+// Stay below the menu bar, but keep the other three physical edges even
+// when the Dock reserves part of the visible frame.
+fn bar_screen(frame: Rect, visible: Rect) -> Rect {
+    r(frame.x, frame.y, frame.w, visible.y + visible.h - frame.y)
+}
+
+#[test]
+fn bottom_uses_the_display_edge_even_with_a_dock_on_another_screen() {
+    let frame = r(-1440., -900., 1440., 900.);
+    let visible = r(-1440., -820., 1440., 792.);
+    let screen = bar_screen(frame, visible);
+    let bar = tenbar::layout::frame(&Default::default(), screen, false);
+    assert_eq!(bar, r(-1440., -900., 1440., 40.));
+    assert_eq!(screen.y + screen.h, -28.);
+}
+
 pub fn screens() -> Vec<(u32, String, Rect)> {
     unsafe {
         let displays: Id = msg_send![class!(NSScreen), screens];
@@ -55,12 +71,7 @@ pub fn screens() -> Vec<(u32, String, Rect)> {
                 let title: Retained<NSString> = msg_send![s, localizedName];
                 let screen = bounds(msg_send![s, frame]);
                 let area = bounds(msg_send![s, visibleFrame]);
-                // Stay below the menu bar, even while macOS hides the Dock.
-                (
-                    id,
-                    title.to_string(),
-                    r(screen.x, screen.y, screen.w, area.y + area.h - screen.y),
-                )
+                (id, title.to_string(), bar_screen(screen, area))
             })
             .collect()
     }
@@ -336,21 +347,56 @@ pub fn primary_height() -> Option<f64> {
     }
 }
 
-/// Convert AppKit bottom-left coordinates to the top-left system AX uses.
-pub fn quartz_work_area(display: u32, bar: Rect) -> Option<(Rect, Rect)> {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DisplayArea {
+    pub screen: Rect,
+    pub visible: Rect,
+    pub bar: Rect,
+}
+
+/// The selected display may be disconnected. Use the display containing
+/// the actual bar, converting AppKit to top-left Quartz/AX coordinates.
+fn display_area(
+    bar: Rect,
+    displays: impl IntoIterator<Item = (Rect, Rect)>,
+) -> Option<DisplayArea> {
+    let mut displays = displays.into_iter().peekable();
+    let primary_height = displays.peek()?.0.h;
+    let convert = |b: Rect| r(b.x, primary_height - b.y - b.h, b.w, b.h);
+    let (screen, visible) =
+        displays.find(|(frame, _)| frame.contains(bar.x + bar.w / 2., bar.y + bar.h / 2.))?;
+    Some(DisplayArea {
+        screen: convert(screen),
+        visible: convert(visible),
+        bar: convert(bar),
+    })
+}
+
+pub fn quartz_work_area(bar: Rect) -> Option<DisplayArea> {
     unsafe {
         let screens: Id = msg_send![class!(NSScreen), screens];
-        let list = array(&screens);
-        let main = bounds(msg_send![&**list.first()?, frame]);
-        let convert = |b: Rect| r(b.x, main.h - b.y - b.h, b.w, b.h);
-        for screen in &list {
-            let info: Id = msg_send![&**screen, deviceDescription];
-            let id: u32 = msg_send![&*get(&info, "NSScreenNumber")?, unsignedIntValue];
-            if display == 0 || display == id {
-                let visible = bounds(msg_send![&**screen, visibleFrame]);
-                return Some((convert(visible), convert(bar)));
-            }
-        }
-        None
+        display_area(
+            bar,
+            array(&screens).iter().map(|screen| {
+                (
+                    bounds(msg_send![&**screen, frame]),
+                    bounds(msg_send![&**screen, visibleFrame]),
+                )
+            }),
+        )
     }
+}
+
+#[test]
+fn work_area_follows_the_bar_after_disconnect_and_reconnection() {
+    let primary = (r(0., 0., 1440., 900.), r(0., 0., 1440., 872.));
+    let other = (r(-1200., 100., 1200., 800.), r(-1200., 100., 1200., 775.));
+    let bar = r(-1200., 100., 1200., 40.);
+    let area = display_area(bar, [primary, other]).unwrap();
+    assert_eq!(area.visible, r(-1200., 25., 1200., 775.));
+    assert_eq!(area.bar, r(-1200., 760., 1200., 40.));
+    assert!(display_area(bar, [primary]).is_none());
+    let fallback = display_area(r(0., 0., 1440., 40.), [primary]).unwrap();
+    assert_eq!(fallback.visible, r(0., 28., 1440., 872.));
+    assert_eq!(fallback.bar, r(0., 860., 1440., 40.));
 }
