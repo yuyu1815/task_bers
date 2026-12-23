@@ -35,7 +35,7 @@ function imageSize(file){
   assert.equal(image.toString('ascii',1,4),'PNG');
   return [image.readUInt32BE(16),image.readUInt32BE(20)];
 }
-assert.equal(nav.length,35);
+assert.equal(nav.length,36);
 assert.equal(buttons.length,16);
 assert.equal($('.groups').children.length,7);
 assert.deepEqual(imageSize('bar'),[1200,40]);
@@ -48,7 +48,7 @@ for (const [i,tab] of nav.entries()) {
   const [label,title,name,[x,y,w,h],keys,items,note]=pages[i];
   assert.equal(tab.hidden,false);
   assert.equal(tab['aria-selected'],true);
-  assert.equal(nav.filter(button=>!button.hidden).length,5);
+  assert.equal(nav.filter(button=>!button.hidden).length,i<30?5:6);
   assert.equal($('h2').textContent,title);
   assert.ok($('#page').textContent.includes(String(i+1).padStart(2,'0')));
   assert.equal($('#picture').src,name+'.png');
@@ -91,7 +91,7 @@ if (existsSync(actual)) {
   assert.deepEqual(nonempty,native,'Guide hit areas diverged from the Rust layout');
 }
 for (const [hash,index] of [['#settings',20],['#tray',25],['#mac',28],['#drag',29],
-  ['#network',15],['#sound',16],['#control',30],['#battery',31],['#tiles',32],['#power',33],['#maximized',34],['#other',0]]) {
+  ['#network',15],['#sound',16],['#control',30],['#battery',31],['#tiles',32],['#power',33],['#maximized',34],['#update',35],['#other',0]]) {
   elements.clear();
   runInNewContext(script,{document,location:{hash}});
   assert.equal($('h2').textContent,pages[index][1],hash);

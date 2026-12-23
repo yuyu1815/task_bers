@@ -262,11 +262,26 @@ fn bindings(extra: &[Shortcut], mut register: impl FnMut(u32, u32, Key, Option<S
         }
     }
 }
-pub fn register(extra: &[Shortcut]) -> Vec<Option<Shortcut>> {
+pub fn suspend() {
+    listen(WinKey::Off);
+    unregister();
+}
+
+pub fn command_held() -> bool {
+    HOOK.with_borrow(|hook| hook.win.pending())
+}
+
+fn unregister() {
     HOOK.with_borrow_mut(|hook| unsafe {
         for (handle, _) in hook.keys.drain(..) {
             UnregisterEventHotKey(handle);
         }
+    });
+}
+
+pub fn register(extra: &[Shortcut]) -> Vec<Option<Shortcut>> {
+    unregister();
+    HOOK.with_borrow_mut(|hook| unsafe {
         let mut failed = vec![];
         bindings(extra, |code, mods, key, source| {
             let mut handle = null_mut();

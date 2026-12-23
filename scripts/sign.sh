@@ -32,6 +32,10 @@ tmp=$(mktemp -d "$cache/staging.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 signer="$cache/rcodesign-$version-$arch"
 if ! verify_hash "$signer" "$tool_hash"; then
+    if [[ ${TENBAR_SIGN_OFFLINE:-0} == 1 ]]; then
+        echo "A verified cached copy of rcodesign is required for offline tests." >&2
+        exit 1
+    fi
     pkg=apple-codesign-$version-$arch-apple-darwin
     echo "Fetching rcodesign $version and verifying SHA-256"
     /usr/bin/curl --proto '=https' --tlsv1.2 -fsSL --retry 2 --max-time 120 \

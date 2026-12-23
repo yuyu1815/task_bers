@@ -19,6 +19,7 @@ pub(crate) fn run(time: tenbar::calendar::Date) {
         (Page::Extras, "extras"),
         (Page::Keys, "shortcuts"),
         (Page::Access, "test-access"),
+        (Page::Update, "update"),
         (Page::Colors, "test-colors"),
         (Page::Start, "test-start-page"),
         (Page::Preview, "test-preview-page"),
@@ -104,6 +105,69 @@ fn click(p: &mut Preferences, bar: &mut Bar, t: Target) {
 fn exercise(p: &mut Preferences, bar: &mut Bar) {
     use Target::*;
     let before = bar.config.clone();
+    p.visit(bar, super::Page::Update, false);
+    assert!(
+        p.rows
+            .iter()
+            .any(|row| row.title.contains(env!("CARGO_PKG_VERSION")))
+    );
+    let automatic = p
+        .rows
+        .iter()
+        .position(|row| matches!(row.operation(), Some(Operation::AutoUpdate)))
+        .unwrap();
+    click(p, bar, Item(automatic));
+    assert!(!bar.config.auto_update);
+    click(p, bar, Item(automatic));
+    assert_eq!(bar.config, before);
+    let check = p
+        .rows
+        .iter()
+        .position(|row| row.title == "今すぐ確認")
+        .unwrap();
+    click(p, bar, Item(check)); // demo never starts a worker
+    use crate::update::{Status, Version};
+    assert_eq!(bar.updates.status, Status::Idle);
+    let mut next = Version::current();
+    next.0[2] += 1;
+    for status in [
+        Status::Checking,
+        Status::Current,
+        Status::Downloading(next),
+        Status::Ready(next),
+        Status::Preparing,
+        Status::Failed("アプリの版と公開タグが一致しません"),
+        Status::Disabled("アドホック署名では更新元を確認できません"),
+    ] {
+        bar.updates.status = status;
+        p.refresh(bar);
+        assert!(p.rows.iter().any(|r| r.title == status.label()));
+        let enabled = |title| p.rows.iter().any(|r| r.title == title && r.active());
+        assert_eq!(
+            enabled("再起動して更新"),
+            matches!(status, Status::Ready(_))
+        );
+        assert_eq!(
+            p.rows
+                .iter()
+                .any(|r| r.title.contains("音量調節と消音が解除")),
+            matches!(status, Status::Ready(_))
+        );
+        assert_eq!(
+            enabled("今すぐ確認"),
+            matches!(status, Status::Current | Status::Failed(_))
+        );
+        assert_eq!(
+            enabled("TenBar を自動的に更新する"),
+            !matches!(status, Status::Disabled(_))
+        );
+        match status {
+            Status::Ready(_) => p.panel.snapshot("target/shots/test-update-ready.png"),
+            Status::Disabled(_) => p.panel.snapshot("target/shots/test-update-disabled.png"),
+            _ => (),
+        }
+    }
+    bar.updates.status = Status::Idle;
     p.visit(bar, super::Page::Taskbar, false);
     click(p, bar, Item(0));
     assert_ne!(before.auto_hide, bar.config.auto_hide);
@@ -154,6 +218,11 @@ fn exercise(p: &mut Preferences, bar: &mut Bar) {
         "システムトレー",
         "システム トレイ",
         "ログイン",
+        "更新",
+        "自動更新",
+        "アップデート",
+        "今すぐ確認",
+        "再起動して更新",
     ] {
         p.panel.test_filter(q);
         p.input(bar, Input::Text);

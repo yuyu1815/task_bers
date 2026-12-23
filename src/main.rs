@@ -10,6 +10,7 @@ mod render;
 mod sound;
 mod status;
 mod ui;
+mod update;
 mod windows;
 
 use objc2::{class, msg_send, rc::autoreleasepool, runtime::AnyObject};
@@ -139,8 +140,12 @@ fn main() {
         }
         let path = home();
         fs::create_dir_all(&path).expect("TenBar settings directory");
-        let lock = fs::File::create(path.join("instance.lock")).expect("TenBar lock");
-        if !power::acquire(&lock, option.as_deref() == Some("--relaunch")) {
+        let restart = option.as_deref() == Some("--relaunch");
+        let Ok((lock, receipt)) = update::instance(&path.join("instance.lock"), restart) else {
+            eprintln!("TenBar の起動ロックを開けませんでした");
+            return;
+        };
+        if !power::acquire(&lock, restart) {
             return;
         }
         let _network = status::Monitor::start();
@@ -148,10 +153,10 @@ fn main() {
         let mut bar = Bar::new(path.join("settings.json"), false);
         bar.bar.observe();
         bar.run();
+        bar.updates.start(lock, receipt);
         STATE.with_borrow_mut(|s| *s = Some(bar));
         let block = block2::RcBlock::new(|_e: *mut AnyObject| dispatch(Event::Outside));
         let _monitor: Option<mac::Id> = msg_send![class!(NSEvent),addGlobalMonitorForEventsMatchingMask:((1usize<<1)|(1<<3)|(1<<25)),handler:&*block];
         let _: () = msg_send![&*app, run];
-        drop(lock);
     })
 }

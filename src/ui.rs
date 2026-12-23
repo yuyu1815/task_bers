@@ -16,6 +16,7 @@ use crate::{
     panel::Panel,
     sound,
     status::{Battery, Input, Network},
+    update::{self, Activity, Updates},
     windows::{self, Window},
 };
 use launch::{Category, Launcher};
@@ -193,6 +194,7 @@ fn ordinary_auto_hide_waits_then_reveals_at_the_edge() {
 
 pub struct Bar {
     pub config: Config,
+    pub updates: Updates,
     pub preferences: Option<Box<crate::preferences::Preferences>>,
     // Present while the window exists, including when minimized. Cache
     // focus separately since Preferences is borrowed during layout changes.
@@ -300,6 +302,7 @@ impl Bar {
         let cells = layout::items(&config, bar.frame, apps.len());
         Self {
             config,
+            updates: Updates::default(),
             preferences: None,
             settings_task: None,
             indicators: Default::default(),
@@ -432,7 +435,9 @@ impl Bar {
     pub fn run(&mut self) {
         self.bar
             .material(self.config.light, self.config.transparent);
-        self.timer = Some(self.bar.timer());
+        if self.timer.is_none() {
+            self.timer = Some(self.bar.timer());
+        }
         self.check_windows(Instant::now());
         self.have_keys = keys::listen(self.config.win_key);
         self.failed_keys = keys::register(&self.config.shortcuts);
@@ -1726,7 +1731,11 @@ impl Bar {
             Hit::Url(s) => {
                 self.dismiss();
                 if !self.demo && !mac::open_url(s) {
-                    self.message("システム設定を開けませんでした");
+                    self.message(if s == update::RELEASES {
+                        "GitHub の配布ページを開けませんでした"
+                    } else {
+                        "システム設定を開けませんでした"
+                    });
                 }
             }
             Hit::Volume | Hit::Brightness => {}
@@ -2097,7 +2106,66 @@ impl Bar {
             }
         }
     }
+    fn poll_update(&mut self) {
+        if self.demo {
+            return;
+        }
+        let (x, y) = mac::mouse();
+        let activity = Activity {
+            flyout: self.fly != Fly::None || self.extra_action.is_some(),
+            settings: self.preferences_open(),
+            audio_adjusted: self.mix.adjusting(),
+            showing_desktop: self.showing_desktop(),
+            drag: self.drag.is_some()
+                || self.down.is_some()
+                || self.popup_down.is_some()
+                || self.indicator_held(),
+            mouse_down: objc2_app_kit::NSEvent::pressedMouseButtons() != 0,
+            keyboard: self.fly == Fly::Navigate
+                || self.panel_focus.is_some()
+                || self.bar.key()
+                || keys::command_held(),
+            pointer: pointer_on_bar(self.bar.frame, self.hidden, self.covered, x, y),
+        };
+        match self
+            .updates
+            .poll(self.config.auto_update, !self.store.dirty, activity)
+        {
+            update::Action::None => (),
+            update::Action::Refresh => self.refresh_preferences(),
+            update::Action::Notice(text) => self.message(&text),
+            update::Action::Suspend(reply) => {
+                // Keep the old process as a watchdog, but release shortcuts
+                // and restore #4's windows before the new one touches them.
+                self.restore_windows();
+                self.dismiss();
+                self.preferences_input(crate::preferences::Input::Close);
+                self.bar.hide();
+                keys::suspend();
+                let _ = reply.send(true);
+            }
+            update::Action::Resume => {
+                self.updates.touch();
+                self.work_area = Default::default();
+                self.run();
+                self.message("更新できませんでした。設定の「更新」を確認してください");
+            }
+            update::Action::Quit => self.quit(),
+        }
+    }
     pub fn handle(&mut self, event: Event) {
+        if self.updates.suspended {
+            if matches!(event, Event::Tick) {
+                self.poll_update();
+            }
+            return;
+        }
+        if !matches!(
+            event,
+            Event::Tick | Event::Outside | Event::Workspace | Event::Screens
+        ) {
+            self.updates.touch();
+        }
         match event {
             Event::DropApp(path) => {
                 if !(self.hidden && self.covered) {
@@ -2116,6 +2184,7 @@ impl Bar {
             Event::Tick => {
                 self.tick();
                 self.check_extras();
+                self.poll_update();
             }
             Event::Key(k) => self.key(k),
             Event::Preferences(input) => self.preferences_input(input),

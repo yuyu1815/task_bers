@@ -41,7 +41,7 @@ fn lines(s: &mut Scene, label: &str, rect: Rect, fg: u32) -> f64 {
     }
     offset
 }
-pub(super) fn homes() -> [Page; 7] {
+pub(super) fn homes() -> [Page; 8] {
     [
         Page::Taskbar,
         Page::Area,
@@ -50,6 +50,7 @@ pub(super) fn homes() -> [Page; 7] {
         Page::Preview,
         Page::Colors,
         Page::Access,
+        Page::Update,
     ]
 }
 
@@ -309,7 +310,7 @@ impl Preferences {
         let width = (available / cols as f64).floor();
         let x0 = ((w - available) / 2.).floor();
         let y0 = y + title_height + if short { 48. } else { 80. };
-        let step = ((h - y0 - 10.) / (7usize.div_ceil(cols) as f64))
+        let step = ((h - y0 - 10.) / (homes().len().div_ceil(cols) as f64))
             .clamp(54., 112.)
             .floor();
         for (i, page) in homes().into_iter().enumerate() {

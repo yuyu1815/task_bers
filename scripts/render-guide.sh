@@ -9,7 +9,10 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/TenBarGuide.app"
 mkdir -p "$app/Contents/MacOS"
 cp bundle/Info.plist "$app/Contents/"
-/usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier dev.yuyu1815.TenBarGuide' "$app/Contents/Info.plist"
+# The off-screen guide also runs without a logged-in graphical session.
+# Do not register the temporary fixture as a second menu bar application.
+/usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier dev.yuyu1815.TenBarGuide' \
+    -c 'Delete LSUIElement' -c 'Add LSBackgroundOnly bool true' "$app/Contents/Info.plist"
 cp target/debug/tenbar "$app/Contents/MacOS/TenBar"
 "$app/Contents/MacOS/TenBar" --snapshots
 if [[ ${1:-} == --refresh ]]; then

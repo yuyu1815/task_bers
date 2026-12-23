@@ -3,9 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/identity.sh
+source tests/signing-home.sh
 sample=$(mktemp -d)
 trap 'rm -rf "$sample"' EXIT
-unset TENBAR_SIGN_IDENTITY
+test_signing_home "$sample"
 for name in v1 v2; do
     app="$sample/$name.app"
     mkdir -p "$app/Contents/MacOS"

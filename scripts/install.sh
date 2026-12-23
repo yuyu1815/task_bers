@@ -10,6 +10,13 @@ is_tenbar() {
        "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$1/Contents/Info.plist")" == dev.yuyu1815.TenBar ]]
 }
 is_tenbar "$bundle" || { echo "Invalid TenBar bundle." >&2; exit 1; }
+support="$HOME/Library/Application Support/TenBar"
+mkdir -p "$support"
+# Same flock as Rust's File::try_lock. Keep this inode even after unlocking.
+# The running bar hands its locked descriptor straight to the replacement.
+[[ ! -L "$support" && ! -L "$support/instance.lock" ]] || exit 1
+exec 9>>"$support/instance.lock"
+/usr/bin/lockf -st 0 9 || { echo "Quit TenBar and wait for any update to finish." >&2; exit 1; }
 /usr/bin/codesign --verify --strict --deep "$bundle"
 req=$(designated_requirement "$bundle")
 if [[ -z $req || $req == cdhash* ]]; then
@@ -44,7 +51,7 @@ trap cleanup_install EXIT
 ditto "$bundle" "$next/TenBar.app"
 /usr/bin/codesign --verify --deep --strict -R="$req" "$next/TenBar.app"
 if [[ -d "$destination" ]]; then
-    backup="$HOME/Library/Application Support/TenBar/Backups"
+    backup="$support/Backups"
     mkdir -p "$backup"
     [[ ! -L "$backup" && ! -d "$backup/TenBar-previous.zip" ]] || exit 1
     ditto -c -k --norsrc --noextattr --keepParent "$destination" "$next/previous.zip"

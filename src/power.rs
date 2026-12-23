@@ -5,6 +5,8 @@ use objc2::{class, msg_send, runtime::AnyObject};
 use std::{
     fs::File,
     io,
+    path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -47,15 +49,20 @@ impl Dialog {
     }
 }
 
+pub fn replacement(executable: &Path) -> Command {
+    let mut command = Command::new(executable);
+    command.arg("--relaunch");
+    command
+}
+
 pub fn relaunch() -> io::Result<()> {
-    std::process::Command::new(std::env::current_exe()?)
-        .arg("--relaunch")
-        .spawn()?;
+    replacement(&std::env::current_exe()?).spawn()?;
     Ok(())
 }
 
-/// The replacement must not start observers or read settings until the
-/// exiting instance has restored its windows and released the file lock.
+/// Normal relaunch waits for the exiting instance to restore its windows.
+/// During an update we pass the same locked file description after restoring
+/// them, so competing installs remain excluded until the new bar is ready.
 pub fn acquire(lock: &File, restarting: bool) -> bool {
     let start = Instant::now();
     loop {

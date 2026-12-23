@@ -1,5 +1,6 @@
 use super::*;
 use crate::menu;
+use crate::update::{self, Status};
 use tenbar::layout;
 use tenbar::model::{Edge, Search, Shortcut, WinKey};
 
@@ -196,6 +197,14 @@ impl Preferences {
         let mut used = std::collections::HashSet::new();
         for page in Page::SIDE {
             let (title, _, hint) = page.info();
+            if page == Page::Update
+                && clean("更新 自動更新 アップデート 今すぐ確認 再起動して更新 バージョン update")
+                    .contains(&q)
+            {
+                // Show the page with the status and manual restart warning.
+                rows.push(Row::open(page));
+                continue;
+            }
             let all = clean(title) == q;
             let mut matches: Vec<_> = self
                 .page_rows(b, page)
@@ -270,6 +279,65 @@ impl Preferences {
         let status = |v| if v { "許可済み" } else { "未許可" };
         match page {
             Page::Home => vec![],
+            Page::Update => {
+                let status = b.updates.status;
+                let disabled = matches!(status, Status::Disabled(_));
+                let mut rows = vec![
+                    Row::section(format!("TenBar　v{}", update::CURRENT)),
+                    Row::text(status.label()),
+                ];
+                if let Some(version) = b.updates.ready_version() {
+                    if b.updates.automatic_paused() {
+                        rows.push(Row::text(format!(
+                            "v{version} の自動適用は 3 回失敗したため、次の起動まで停止します。"
+                        )));
+                    }
+                    rows.push(Row::new(
+                        "再起動して更新",
+                        Kind::Link(Operation::ApplyUpdate),
+                    ));
+                    rows.push(Row::text(
+                        "手動で更新すると、アプリごとの音量調節と消音が解除されます。",
+                    ));
+                }
+                rows.extend([
+                    Row::new("今すぐ確認", Kind::Link(Operation::CheckUpdate))
+                        .disabled(!b.updates.can_check()),
+                    Row::section("自動更新"),
+                    Row::new(
+                        "TenBar を自動的に更新する",
+                        Kind::Switch(c.auto_update && !disabled, Operation::AutoUpdate),
+                    )
+                    .disabled(disabled),
+                ]);
+                if disabled {
+                    rows.push(Row::text(
+                        "手動で更新するには、TenBar を終了し、配布版を「アプリケーション」に入れます。",
+                    ));
+                } else if c.auto_update {
+                    rows.push(Row::text(
+                        "起動後と約 1 日ごとに確認し、新しい版をダウンロードします。",
+                    ));
+                    if !b.updates.automatic_paused() {
+                        rows.push(Row::text(
+                            "設定を閉じてバーを 3 分間使わないと、TenBar だけが再起動します。",
+                        ));
+                    }
+                } else {
+                    rows.push(Row::text(
+                        "「今すぐ確認」を押したときだけ確認・ダウンロードします。",
+                    ));
+                    rows.push(Row::text(
+                        "準備ができたら「再起動して更新」を押してください。",
+                    ));
+                }
+                rows.extend([
+                    Row::section("配布元"),
+                    Row::link("GitHub で配布版を開く ↗", Hit::Url(update::RELEASES)),
+                    Row::text("更新の確認時に TenBar の版を送ります。設定や利用状況は送りません。"),
+                ]);
+                rows
+            }
             Page::Taskbar => {
                 let positions = [
                     ("左", Edge::Left),

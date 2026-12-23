@@ -28,12 +28,13 @@ pub enum Page {
     Preview,
     Keys,
     Access,
+    Update,
     Icons,
     System,
     Extras,
 }
 impl Page {
-    const SIDE: [Self; 7] = [
+    const SIDE: [Self; 8] = [
         Self::Colors,
         Self::Start,
         Self::Taskbar,
@@ -41,6 +42,7 @@ impl Page {
         Self::Preview,
         Self::Keys,
         Self::Access,
+        Self::Update,
     ];
     fn info(self) -> (&'static str, &'static str, &'static str) {
         use Page::*;
@@ -53,6 +55,7 @@ impl Page {
             Preview => ("プレビュー", "view", "サムネイル、デスクトップ"),
             Keys => ("Windows キー", "keyboard", "単押し、ショートカット"),
             Access => ("アクセス許可", "lock", "入力監視、画面収録、自動起動"),
+            Update => ("更新", "restart", "自動更新、バージョンの確認"),
             Icons => (
                 "タスク バーに表示するアイコンを選択します",
                 "tray",
@@ -110,6 +113,9 @@ enum Operation {
     Visible(usize),
     Insert(Source),
     Refresh,
+    AutoUpdate,
+    CheckUpdate,
+    ApplyUpdate,
 }
 
 #[derive(Clone, Copy)]
@@ -359,6 +365,28 @@ impl Preferences {
             }
             Operation::Refresh => {
                 self.scan(b);
+                return;
+            }
+            Operation::AutoUpdate => {
+                c.auto_update = !c.auto_update;
+                b.updates.automatic(c.auto_update);
+                b.persist();
+                self.refresh(b);
+                return;
+            }
+            Operation::CheckUpdate => {
+                b.updates.check();
+                self.visit(b, Page::Update, true);
+                return;
+            }
+            Operation::ApplyUpdate => {
+                if b.store.dirty {
+                    b.persist();
+                }
+                if !b.store.dirty {
+                    b.updates.apply(false);
+                }
+                self.refresh(b);
                 return;
             }
         }

@@ -1076,7 +1076,7 @@ impl Bar {
 fn best_text(t: &Theme, light: bool, selected: bool) -> u32 {
     if light && selected { 0x003657 } else { t.fg }
 }
-fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 24] {
+fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 25] {
     use crate::preferences::Page;
     use Category::{Places, Settings};
     [
@@ -1135,6 +1135,13 @@ fn shortcuts() -> [(Category, &'static str, &'static str, &'static str, Hit); 24
             "taskbar task bar タスクバー 位置 自動非表示",
             "taskbar",
             Hit::Settings,
+        ),
+        (
+            Settings,
+            "TenBar の更新",
+            "自動更新 アップデート バージョン 今すぐ確認 update",
+            "restart",
+            Hit::Preferences(Page::Update),
         ),
         (
             Settings,

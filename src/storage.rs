@@ -23,11 +23,19 @@ impl Store {
         match Config::load(&store.path) {
             Ok(c) => (c, store),
             Err(e) => {
-                store.protect = e.kind() != io::ErrorKind::NotFound;
+                // A dangling settings symlink can also produce NotFound.
+                // Only a genuinely missing file gets the first-run opt-in.
+                let missing = e.kind() == io::ErrorKind::NotFound
+                    && matches!(fs::symlink_metadata(&store.path), Err(e) if e.kind() == io::ErrorKind::NotFound);
+                store.protect = !missing;
                 if store.protect && store.backup().is_err() {
                     store.dirty = true;
                 }
-                (Config::default(), store)
+                let config = Config {
+                    auto_update: missing,
+                    ..Config::default()
+                };
+                (config, store)
             }
         }
     }
@@ -84,6 +92,34 @@ pub(crate) fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn only_absent_or_valid_legacy_settings_default_to_auto_update() {
+        let dir = std::env::temp_dir().join(format!("tenbar-autoupdate-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let read = || Store::open(path.clone()).0;
+        assert!(read().auto_update);
+        fs::write(&path, br#"{"seconds":true}"#).unwrap();
+        assert!(read().auto_update);
+        // Minimal settings file documented for recovery without the UI.
+        fs::write(&path, br#"{"auto_update": false}"#).unwrap();
+        let (config, store) = Store::open(path.clone());
+        assert!(!config.auto_update && !store.dirty);
+        fs::write(&path, br#"{"auto_update":false,"seconds":true}"#).unwrap();
+        let config = read();
+        assert!(!config.auto_update && config.seconds);
+        for invalid in [b"".as_slice(), b"{", br#"{"auto_update":"yes"}"#] {
+            fs::write(&path, invalid).unwrap();
+            let (config, store) = Store::open(path.clone());
+            assert!(!config.auto_update && !store.dirty);
+            assert_eq!(fs::read(&path).unwrap(), invalid);
+        }
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.join("missing"), &path).unwrap();
+        assert!(!read().auto_update);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn backup_failure_preserves_paths_until_retry_succeeds() {
         let dir = std::env::temp_dir().join(format!("tenbar-write-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -92,6 +128,7 @@ mod tests {
         // when the test is run as a privileged user.
         fs::create_dir(&path).unwrap();
         let (mut c, mut store) = Store::open(path.clone());
+        assert!(!c.auto_update);
         c.seconds = true;
         assert!(store.dirty && store.put(&c).is_err() && path.is_dir());
         fs::remove_dir(&path).unwrap();

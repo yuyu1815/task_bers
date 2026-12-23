@@ -201,6 +201,12 @@ fn transition(state: State, signal: bool, elapsed: Duration) -> Option<State> {
 pub struct Mixer(Vec<Session>);
 
 impl Mixer {
+    pub fn adjusting(&self) -> bool {
+        self.0
+            .iter()
+            .any(|s| matches!(s.state, State::Ready(level) if level.gain() < 100))
+    }
+
     pub fn snapshot(&mut self) -> Result<Vec<(Source, State)>, &'static str> {
         let sources = match discover() {
             Ok(sources) => sources,
@@ -321,6 +327,33 @@ mod tests {
         assert_eq!(level.toggled().gain(), 0);
         assert_eq!(level.toggled().toggled().gain(), 64);
         assert_eq!(Level::new(255).gain(), 100);
+    }
+
+    #[test]
+    fn only_attenuation_or_mute_needs_to_survive_a_panel_close() {
+        let mut mixer = Mixer(vec![Session {
+            source: Source {
+                output: 0,
+                uid: String::new(),
+                clients: vec![],
+                path: String::new(),
+                name: "Fixture".into(),
+            },
+            state: State::Checking,
+            path: None,
+            last_signal: Instant::now(),
+        }]);
+        assert!(!mixer.adjusting());
+        for (state, active) in [
+            (State::Ready(Level::new(100)), false),
+            (State::Ready(Level::new(100).toggled()), true),
+            (State::Ready(Level::new(65)), true),
+            (State::Ready(Level::new(0)), true),
+            (State::Failed("stopped"), false),
+        ] {
+            mixer.0[0].state = state;
+            assert_eq!(mixer.adjusting(), active);
+        }
     }
 
     #[test]

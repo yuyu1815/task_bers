@@ -85,6 +85,7 @@ impl Shortcut {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Config {
+    pub auto_update: bool,
     pub pins: Vec<String>,
     pub tray: Vec<crate::tray::Entry>,
     pub tray_all: bool,
@@ -142,6 +143,7 @@ impl Default for Config {
                 .filter(|p| Path::new(p).exists()),
         );
         Self {
+            auto_update: true,
             pins,
             tray: crate::tray::defaults(),
             tray_all: false,
@@ -235,6 +237,15 @@ impl Config {
         self.pins.retain(|p| *p != path);
         self.pins.insert(index.min(self.pins.len()), path);
     }
+}
+
+#[test]
+fn settings_before_updates_default_to_on_and_preserve_an_explicit_opt_out() {
+    let mut c: Config = serde_json::from_str(r#"{"seconds":true,"auto_hide":true}"#).unwrap();
+    assert!(c.auto_update && c.seconds && c.auto_hide);
+    c.auto_update = false;
+    let saved: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+    assert_eq!(saved, c);
 }
 
 #[test]
@@ -397,6 +408,9 @@ pub struct SingleWin {
     held: bool,
 }
 impl SingleWin {
+    pub fn pending(&self) -> bool {
+        self.candidate.is_some()
+    }
     pub fn cancel(&mut self) {
         self.candidate = None
     }
