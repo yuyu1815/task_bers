@@ -66,6 +66,7 @@ pub enum Hit {
     Preferences(crate::preferences::Page),
     Indicator(usize),
     Power,
+    PowerChoice(usize),
     Menu(usize),
     Input,
     Page(i32),
@@ -548,6 +549,8 @@ impl Bar {
             self.clear_indicator_drag();
             if matches!(self.fly, Fly::Start | Fly::Search) {
                 self.end_editor();
+                self.launcher.power = None;
+                self.launcher.drag_target = None;
                 self.launcher.renaming = None;
             }
             if self.fly == Fly::Navigate && !self.demo {
@@ -864,6 +867,10 @@ impl Bar {
         let Some(app) = self.apps.get(index).cloned() else {
             return;
         };
+        if !self.demo && !new && !cycle && self.open_profiles(&app) {
+            self.cycle.clear();
+            return;
+        }
         let close_group = self.fly == Fly::Preview
             && self.anchor == Some(Item::App(index))
             && self.pop.key()
@@ -1537,6 +1544,22 @@ impl Bar {
         self.draw_popup();
     }
     fn keyboard(&mut self, code: u16) {
+        if self.fly == Fly::Start
+            && let Some(i) = self.launcher.power
+        {
+            match code {
+                53 => self.action(Hit::Power, false),
+                36 | 76 => self.action(Hit::PowerChoice(i), false),
+                125 | 126 => {
+                    self.launcher.power = Some((i + if code == 125 { 1 } else { 2 }) % 3);
+                    self.hot = None;
+                    self.launcher.keyboard = true;
+                    self.draw_popup();
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.fly == Fly::Start && self.tile_key(code) {
             return;
         }
@@ -1699,6 +1722,26 @@ impl Bar {
             Hit::Settings => self.show_preferences(crate::preferences::Page::Taskbar),
             Hit::Preferences(page) => self.show_preferences(page),
             Hit::Indicator(i) => self.open_indicator(i, false),
+            Hit::Power if self.fly == Fly::Start => {
+                self.launcher.power = self.launcher.power.is_none().then_some(0);
+                self.launcher.focus = tenbar::launcher::Focus::Rail(5);
+                self.hot = None;
+                self.draw_popup();
+            }
+            Hit::PowerChoice(i) => {
+                use crate::power::Dialog;
+                if self.fly != Fly::Start || self.launcher.power.is_none() {
+                    return;
+                }
+                let command = match i {
+                    0 => Command::Sleep,
+                    1 => Command::MacPower(Dialog::ShutDown),
+                    2 => Command::MacPower(Dialog::Restart),
+                    _ => return,
+                };
+                self.dismiss();
+                self.command(command);
+            }
             Hit::Power => self.power_menu(),
             Hit::Tiles(n) => {
                 let max = tenbar::launcher::tile_height(
@@ -1878,7 +1921,18 @@ impl Bar {
         if self.indicator_pointer(true, x, y, kind) {
             return;
         }
-        if self.fly == Fly::Start && self.resize_start(x, y, kind) {
+        if self.fly == Fly::Start && self.launcher.power.is_some() {
+            if matches!(kind, Pointer::Right | Pointer::Middle)
+                || matches!(kind, Pointer::Down) && self.hit_at(x, y).is_none()
+            {
+                self.popup_down = None;
+                self.action(Hit::Power, false);
+                return;
+            }
+            if !matches!(kind, Pointer::Down | Pointer::Up) {
+                return;
+            }
+        } else if self.fly == Fly::Start && self.resize_start(x, y, kind) {
             return;
         }
         let hit = self.hit_at(x, y);
@@ -1907,10 +1961,7 @@ impl Bar {
                         Some(Hit::Launch(_) | Hit::Index(_, _) | Hit::Tile(_, _))
                     )
                 {
-                    self.launcher.drag_target = match hit {
-                        Some(Hit::Tile(i, _)) => Some(i),
-                        _ => None,
-                    };
+                    self.launcher.drag_target = self.tile_drop(x, y, hit.as_ref());
                     self.draw_popup();
                 }
             }
@@ -1929,9 +1980,12 @@ impl Bar {
                     && down != hit
                     && let Some(Hit::Launch(path) | Hit::Index(_, path) | Hit::Tile(_, path)) =
                         &down
-                    && let Some(Hit::Tile(to, _)) = &hit
+                    && let Some(to) = self.tile_drop(x, y, hit.as_ref())
                 {
-                    tenbar::launcher::move_tile(&mut self.config.tiles, path.clone(), *to);
+                    if to == self.config.tiles.len() {
+                        self.launcher.tile_offset = to + 1;
+                    }
+                    tenbar::launcher::move_tile(&mut self.config.tiles, path.clone(), to);
                     self.refresh_tiles();
                 } else if down == hit
                     && let Some(h) = hit
@@ -2066,7 +2120,7 @@ impl Bar {
                         if mods & (1 << 17) != 0 {
                             self.window_menu(a)
                         } else {
-                            self.app_menu(a, None)
+                            self.taskbar_app_menu(a)
                         }
                     }
                 }

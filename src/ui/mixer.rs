@@ -470,7 +470,9 @@ impl Bar {
         if n == 0 {
             s.text(
                 r(14., header, w - 28., footer - header),
-                self.mixer.problem.unwrap_or("再生中のアプリはありません"),
+                self.mixer
+                    .problem
+                    .unwrap_or("アプリで音を再生すると、ここに表示されます"),
                 t.hint,
                 12.,
             );

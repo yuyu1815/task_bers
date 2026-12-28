@@ -205,8 +205,13 @@ pub(super) fn render(bar: &mut Bar) {
         INK,
         15.,
     );
-    s.image(r(874., 728., 298., 283.), shot("power"));
-    s.border(r(882., 793., 282., 34.), GOLD, 2.);
-    s.border(r(882., 904., 282., 34.), GOLD, 2.);
+    s.detail(874., 728., r(0., 417., 298., 221.), shot("power"));
+    s.border(r(876., 854., 252., 40.), GOLD, 2.);
+    s.text(
+        r(874., 961., 298., 36.),
+        "バーだけの再起動はロゴを右クリック",
+        INK,
+        14.,
+    );
     save("quick-guide", s, page);
 }

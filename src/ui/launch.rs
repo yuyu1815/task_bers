@@ -71,6 +71,7 @@ pub struct Launcher {
     pub focus: Focus,
     pub category: Category,
     pub from_start: bool,
+    pub power: Option<usize>,
     pub drag_target: Option<usize>,
     pub tile_offset: usize,
     pub edit_tiles: bool,
@@ -300,6 +301,7 @@ impl Bar {
     }
     pub(super) fn type_search(&mut self, text: String) {
         if self.fly == Fly::Start && !text.is_empty() {
+            self.launcher.power = None;
             self.fly = Fly::Search;
             self.anchor = Some(Item::Search);
             self.launcher.from_start = true;
@@ -548,6 +550,7 @@ impl Bar {
     }
     pub(super) fn hover_rail(&mut self, x: f64, y: f64) {
         if self.fly != Fly::Start
+            || self.launcher.power.is_some()
             || self.launcher.renaming.is_some()
             || self.popup_down.is_some()
             || self.launcher.focus != Focus::Idle
@@ -569,6 +572,27 @@ impl Bar {
                 self.launcher.rail = false;
                 self.draw_popup();
             }
+        }
+    }
+    pub(super) fn tile_drop(&self, x: f64, y: f64, hit: Option<&Hit>) -> Option<usize> {
+        let p = self.pop.frame;
+        if x < GRID
+            || x >= p.w
+            || y < 48.
+            || y >= p.h
+            || launcher::groups(p.w) == 0
+            || self
+                .start_grips()
+                .into_iter()
+                .flatten()
+                .any(|b| b.contains(x, y))
+        {
+            return None;
+        }
+        match hit {
+            Some(Hit::Tile(i, _)) => Some(*i),
+            None => Some(self.config.tiles.len()),
+            _ => None,
         }
     }
     pub(crate) fn start_scene(&mut self, s: &mut Scene, t: &Theme, w: f64, h: f64) {
@@ -683,6 +707,8 @@ impl Bar {
         let groups = launcher::groups(w);
         if groups > 0 {
             let rows = launcher::tile_rows(h);
+            let append = self.launcher.drag_target == Some(self.config.tiles.len());
+            let (next_col, next_line) = launcher::tile_cell(self.config.tiles.len(), groups);
             let clipped = launcher::tile_height(self.config.tiles.len(), groups) > rows;
             let mut y = 8.;
             for row in 0..rows {
@@ -716,6 +742,10 @@ impl Bar {
                         }
                     }
                     y += if row == 0 { 40. } else { 36. };
+                }
+                if append && line == next_line {
+                    let x = GRID * (1 + next_col / 3) as f64 + (next_col % 3) as f64 * 104.;
+                    s.border(r(x, y, 100., 100.), t.accent, 3.);
                 }
                 if (0..groups).all(|section| {
                     launcher::tile_index(section * 3, line, groups).unwrap()
@@ -764,7 +794,19 @@ impl Bar {
                 }
                 y += 104.;
             }
-            self.tile_hint(s, t, y, h);
+            if !append {
+                self.tile_hint(s, t, y, h);
+            } else if !(self.launcher.tile_offset..self.launcher.tile_offset + rows)
+                .contains(&next_line)
+            {
+                s.fill(r(GRID, h - 34., w - GRID, 34.), panel);
+                s.text(
+                    r(GRID + 8., h - 34., w - GRID - 8., 34.),
+                    "末尾に追加",
+                    t.fg,
+                    13.,
+                );
+            }
         }
         let rail_width = if self.launcher.rail { 256. } else { RAIL };
         if self.launcher.rail {
@@ -816,6 +858,27 @@ impl Bar {
             s.glyph(glyph, b.at(0., 0., RAIL, RAIL).center(size, size), t.fg);
             if self.launcher.rail {
                 s.text(b.at(54., 0., 190., RAIL), label, t.fg, 14.);
+            }
+        }
+        if let Some(selected) = self.launcher.power {
+            self.hits.retain(|(hit, _)| *hit == Hit::Power);
+            let bg = r(0., h - 48. - 134., 256., 134.);
+            s.fill(bg, if light { 0xfafafa } else { 0x252525 });
+            s.border(bg, if light { 0xbababa } else { 0x101010 }, 1.);
+            for (i, (icon, label)) in [
+                ("moon", "スリープ…"),
+                ("power", "システム終了…"),
+                ("restart", "再起動…"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let b = bg.at(2., 7. + 40. * i as f64, 252., 40.);
+                if self.hit(Hit::PowerChoice(i), b) || self.launcher.keyboard && selected == i {
+                    s.fill(b, hover);
+                }
+                s.glyph(icon, b.at(14., 11., 18., 18.), t.fg);
+                s.text(b.at(46., 0., 200., 40.), label, t.fg, 14.);
             }
         }
     }

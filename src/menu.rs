@@ -1,3 +1,4 @@
+pub(crate) mod browser;
 mod flyout;
 use crate::{
     keys, mac,
@@ -51,6 +52,9 @@ pub enum Command {
     Delay(u64),
     Pin(String, bool),
     New(String),
+    OpenBrowser(App),
+    SafariWindow(App, windows::Ax, String),
+    BrowserWindow(App, windows::Ax, String),
     Terminate(App, bool),
     Minimize(App),
     Window(windows::Ax, u8),
@@ -85,12 +89,64 @@ impl Bar {
         self.open(Fly::Jump, anchor, true);
     }
     pub fn app_menu(&mut self, a: App, win: Option<Window>) {
-        self.show_app_menu(a, win, false)
+        self.show_app_menu(a, win, false, false)
     }
     pub fn window_menu(&mut self, a: App) {
-        self.show_app_menu(a, None, true)
+        self.show_app_menu(a, None, true, false)
     }
-    fn show_app_menu(&mut self, a: App, win: Option<Window>, windows_only: bool) {
+    // False means use the regular icon or app-name action.
+    pub(crate) fn open_profiles(&mut self, app: &App) -> bool {
+        use browser::Profiles::*;
+        let Some(strategy) = browser::profiles(&app.path) else {
+            return false;
+        };
+        match strategy {
+            Standard => return false,
+            Safari => {
+                if !self.ax || mac::process(app).is_none() {
+                    return false;
+                }
+                let choices = windows::extras::safari_windows(app.pid);
+                let Some(index) = self.apps.iter().position(|entry| entry.path == app.path) else {
+                    return false;
+                };
+                if choices.is_empty() {
+                    return false;
+                }
+                self.prepare();
+                self.menu.app_icon = Some(self.icon(&app.path));
+                let mut rows = vec![Row::new("プロファイルを選択", 0, false)];
+                for (title, item) in choices {
+                    rows.push(
+                        self.row(
+                            &title,
+                            Command::SafariWindow(app.clone(), item, title.clone()),
+                            false,
+                        )
+                        .icon("app"),
+                    );
+                }
+                self.show_menu(rows, Item::App(index), None);
+            }
+            Startup | Manager => {
+                self.dismiss();
+                let ok = if strategy == Manager {
+                    mac::profile_manager(&app.path)
+                } else {
+                    mac::launch(&app.path, true)
+                };
+                if !ok {
+                    self.message("ブラウザを開けませんでした");
+                }
+            }
+        }
+        true
+    }
+    pub(crate) fn taskbar_app_menu(&mut self, a: App) {
+        let browser = !self.demo && browser::recognized(&a.path);
+        self.show_app_menu(a, None, false, browser);
+    }
+    fn show_app_menu(&mut self, a: App, win: Option<Window>, windows_only: bool, browser: bool) {
         let start = (self.fly == Fly::Start).then_some(flyout::StartPosition {
             offset: self.offset,
             tiles: self.launcher.tile_offset,
@@ -130,6 +186,27 @@ impl Bar {
         } else {
             vec![]
         };
+        #[cfg(debug_assertions)]
+        let wins = if browser && self.demo {
+            windows::extras::browser_fixture()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (_, _, ax))| {
+                    (
+                        a.clone(),
+                        Window {
+                            ax: Some(ax),
+                            title: String::new(),
+                            id: index as u32 + 1,
+                            minimized: false,
+                            frame: self.screen,
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            wins
+        };
         let windows: Vec<_> = wins.iter().filter_map(|(_, w)| w.ax.clone()).collect();
         let instances: Vec<_> = if whole_group {
             self.running
@@ -140,148 +217,174 @@ impl Bar {
         } else {
             vec![]
         };
-        if !windows_only && windows.len() > 1 {
-            rows.push(Row::new("ウィンドウ", 0, false));
-            for (i, (owner, w)) in wins
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, w))| w.ax.is_some())
-                .take(5)
-            {
-                let label = if w.title.is_empty() {
-                    format!("{}  –  {}", a.name, i + 1)
-                } else {
-                    w.title.clone()
-                };
+        if browser {
+            let commands = if !self.demo && self.ax && mac::process(&a).is_some() {
+                windows::extras::browser_commands(a.pid)
+            } else {
+                vec![]
+            };
+            #[cfg(debug_assertions)]
+            let commands = if self.demo {
+                windows::extras::browser_fixture()
+            } else {
+                commands
+            };
+            for (task, title, item) in commands {
+                if rows.is_empty() {
+                    rows.push(Row::new("タスク", 0, false));
+                }
+                let (label, icon) = browser::presentation(task);
                 rows.push(
-                    self.row(
-                        label,
-                        Command::Focus(owner.clone(), w.ax.clone().unwrap()),
-                        false,
-                    )
-                    .icon("app"),
+                    self.row(label, Command::BrowserWindow(a.clone(), item, title), false)
+                        .icon(icon),
                 );
             }
-            rows.push(Row::sep());
-        }
-        if !windows_only {
-            rows.push(Row::new("タスク", 0, false));
-            rows.push(
-                self.row(
-                    "新しいインスタンスを開く",
-                    Command::New(path.clone()),
-                    false,
-                )
-                .icon("view"),
-            );
-            rows.push(
-                self.row(
-                    if tile {
-                        "スタートからピン留めを外す"
-                    } else {
-                        "スタートにピン留めする"
-                    },
-                    Command::Pin(path.clone(), true),
-                    false,
-                )
-                .icon("pin"),
-            );
-        }
-        if !windows_only {
-            let shortcut = tenbar::tray::Source::App(path.clone());
-            if let Some(i) = self.config.tray.iter().position(|e| e.source == shortcut) {
-                rows.push(
-                    self.row("通知領域から削除", Command::RemoveIndicator(i), false)
-                        .icon("tray"),
-                );
-            } else if self.demo || a.running() || std::path::Path::new(path).is_dir() {
-                rows.push(
-                    self.row("通知領域に追加", Command::AddShortcut(path.clone()), false)
-                        .icon("tray"),
-                );
-            }
-        }
-        if windows_only && windows.len() > 1 {
-            let mut targets = vec![];
-            for (i, (owner, w)) in wins.iter().enumerate() {
-                if let Some(ax) = w.ax.clone() {
-                    let title = if w.title.is_empty() {
-                        format!("ウィンドウ {}", i + 1)
+        } else {
+            if !windows_only && windows.len() > 1 {
+                rows.push(Row::new("ウィンドウ", 0, false));
+                for (i, (owner, w)) in wins
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, w))| w.ax.is_some())
+                    .take(5)
+                {
+                    let label = if w.title.is_empty() {
+                        format!("{}  –  {}", a.name, i + 1)
                     } else {
                         w.title.clone()
                     };
-                    targets.push(
-                        self.row(title, Command::Focus(owner.clone(), ax), false)
-                            .icon("app"),
+                    rows.push(
+                        self.row(
+                            label,
+                            Command::Focus(owner.clone(), w.ax.clone().unwrap()),
+                            false,
+                        )
+                        .icon("app"),
+                    );
+                }
+                rows.push(Row::sep());
+            }
+            if !windows_only {
+                rows.push(Row::new("タスク", 0, false));
+                rows.push(
+                    self.row(
+                        "新しいインスタンスを開く",
+                        Command::New(path.clone()),
+                        false,
+                    )
+                    .icon("view"),
+                );
+                rows.push(
+                    self.row(
+                        if tile {
+                            "スタートからピン留めを外す"
+                        } else {
+                            "スタートにピン留めする"
+                        },
+                        Command::Pin(path.clone(), true),
+                        false,
+                    )
+                    .icon("pin"),
+                );
+            }
+            if !windows_only {
+                let shortcut = tenbar::tray::Source::App(path.clone());
+                if let Some(i) = self.config.tray.iter().position(|e| e.source == shortcut) {
+                    rows.push(
+                        self.row("通知領域から削除", Command::RemoveIndicator(i), false)
+                            .icon("tray"),
+                    );
+                } else if self.demo || a.running() || std::path::Path::new(path).is_dir() {
+                    rows.push(
+                        self.row("通知領域に追加", Command::AddShortcut(path.clone()), false)
+                            .icon("tray"),
                     );
                 }
             }
-            rows.push(Row::group("ウィンドウを選択", targets));
-            for (label, minimize) in [("すべて元に戻す", false), ("すべて最小化", true)]
-            {
-                rows.push(
-                    self.row(
-                        label,
-                        Command::MinimizeGroup(windows.clone(), minimize),
-                        false,
-                    )
-                    .icon(if minimize { "minimize" } else { "view" }),
-                );
-            }
-        }
-        if let Some(ax) = windows.first() {
-            let minimized = wins
-                .iter()
-                .find(|(_, w)| w.ax.is_some())
-                .is_some_and(|(_, w)| w.minimized);
-            if windows.len() == 1 {
-                rows.push(
-                    self.row(
-                        if minimized {
-                            "元に戻す"
+            if windows_only && windows.len() > 1 {
+                let mut targets = vec![];
+                for (i, (owner, w)) in wins.iter().enumerate() {
+                    if let Some(ax) = w.ax.clone() {
+                        let title = if w.title.is_empty() {
+                            format!("ウィンドウ {}", i + 1)
                         } else {
-                            "最小化"
-                        },
-                        Command::Window(ax.clone(), if minimized { 0 } else { 1 }),
-                        false,
-                    )
-                    .icon(if minimized { "view" } else { "minimize" }),
-                );
+                            w.title.clone()
+                        };
+                        targets.push(
+                            self.row(title, Command::Focus(owner.clone(), ax), false)
+                                .icon("app"),
+                        );
+                    }
+                }
+                rows.push(Row::group("ウィンドウを選択", targets));
+                for (label, minimize) in [("すべて元に戻す", false), ("すべて最小化", true)]
+                {
+                    rows.push(
+                        self.row(
+                            label,
+                            Command::MinimizeGroup(windows.clone(), minimize),
+                            false,
+                        )
+                        .icon(if minimize { "minimize" } else { "view" }),
+                    );
+                }
+            }
+            if let Some(ax) = windows.first() {
+                let minimized = wins
+                    .iter()
+                    .find(|(_, w)| w.ax.is_some())
+                    .is_some_and(|(_, w)| w.minimized);
+                if windows.len() == 1 {
+                    rows.push(
+                        self.row(
+                            if minimized {
+                                "元に戻す"
+                            } else {
+                                "最小化"
+                            },
+                            Command::Window(ax.clone(), if minimized { 0 } else { 1 }),
+                            false,
+                        )
+                        .icon(if minimized { "view" } else { "minimize" }),
+                    );
+                    rows.push(
+                        self.row("拡大／縮小", Command::Window(ax.clone(), 2), false)
+                            .icon("maximize"),
+                    );
+                }
+            } else if windows_only && a.running() && !self.ax {
                 rows.push(
-                    self.row("拡大／縮小", Command::Window(ax.clone(), 2), false)
-                        .icon("maximize"),
+                    self.action_row("ウィンドウ操作を許可…", Hit::Access)
+                        .icon("settings"),
                 );
             }
-        } else if windows_only && a.running() && !self.ax {
-            rows.push(
-                self.action_row("ウィンドウ操作を許可…", Hit::Access)
-                    .icon("settings"),
-            );
-        }
-        if a.running() {
-            rows.push(
-                self.row(
-                    if a.hidden {
-                        "再表示"
-                    } else {
-                        "アプリを隠す"
-                    },
-                    Command::Minimize(a.clone()),
-                    false,
-                )
-                .icon("minimize"),
-            );
-            if mac::can_quit(&a) {
-                rows.push(self.quit_row(&a, &instances, &wins, true));
+            if a.running() {
+                rows.push(
+                    self.row(
+                        if a.hidden {
+                            "再表示"
+                        } else {
+                            "アプリを隠す"
+                        },
+                        Command::Minimize(a.clone()),
+                        false,
+                    )
+                    .icon("minimize"),
+                );
+                if mac::can_quit(&a) {
+                    rows.push(self.quit_row(&a, &instances, &wins, true));
+                }
             }
         }
         if !rows.is_empty() {
             rows.push(Row::sep())
         }
-        rows.push(
-            self.action_row(&a.name, Hit::Launch(path.clone()))
-                .icon("app"),
-        );
+        let open = if browser {
+            Command::OpenBrowser(a.clone())
+        } else {
+            Command::Action(Hit::Launch(path.clone()))
+        };
+        rows.push(self.row(&a.name, open, false).icon("app"));
         if !windows_only {
             rows.push(
                 self.row(
@@ -296,6 +399,9 @@ impl Bar {
                 .icon("pin"),
             );
         }
+        if a.running() && mac::can_quit(&a) {
+            rows.push(self.quit_row(&a, &instances, &wins, false));
+        }
         if !windows.is_empty() {
             rows.push(
                 self.row(
@@ -305,9 +411,6 @@ impl Bar {
                 )
                 .icon("close"),
             )
-        }
-        if a.running() && mac::can_quit(&a) {
-            rows.push(self.quit_row(&a, &instances, &wins, false));
         }
         self.show_menu(rows, anchor, point);
     }
@@ -323,7 +426,7 @@ impl Bar {
         let (label, icon) = if force {
             ("強制終了…", "force")
         } else {
-            ("アプリを終了", "close")
+            ("アプリを終了", "quit")
         };
         if instances.len() < 2 {
             return self
@@ -346,6 +449,54 @@ impl Bar {
             })
             .collect();
         Row::group(label, choices).icon(icon)
+    }
+    #[cfg(debug_assertions)]
+    pub(crate) fn check_browser_menu(&mut self) {
+        assert!(self.demo);
+        let app = App {
+            name: "Google Chrome".into(),
+            path: "/Applications/Google Chrome.app".into(),
+            pid: 100,
+            ..self.apps[0].clone()
+        };
+        self.config.pins.push(app.path.clone());
+        self.show_app_menu(app, None, false, true);
+        self.config.pins.pop();
+        let rows = &self.menu.rows;
+        assert_eq!(rows[0].name, "タスク");
+        for (row, label, original) in [
+            (&rows[1], "新しいウィンドウ", "新規ウインドウ"),
+            (
+                &rows[2],
+                "新しいシークレット ウィンドウ",
+                "新規シークレット ウインドウ",
+            ),
+        ] {
+            assert_eq!(row.name, label);
+            assert!(
+                matches!(&self.menu_commands[row.tag],Command::BrowserWindow(app, _, title) if app.pid == 100 && title == original)
+            );
+        }
+        assert!(rows[3].name.is_empty());
+        assert!(matches!(
+            self.menu_commands[rows[4].tag],
+            Command::OpenBrowser(_)
+        ));
+        assert!(matches!(
+            self.menu_commands[rows[5].tag],
+            Command::Pin(_, false)
+        ));
+        assert!(rows.iter().all(|row| row.sub.is_empty()));
+        assert!(matches!(
+            self.menu_commands[rows[6].tag],
+            Command::Terminate(_, false)
+        ));
+        assert_eq!(rows[7].name, "すべてのウィンドウを閉じる");
+        assert!(
+            matches!(&self.menu_commands[rows[7].tag], Command::CloseWindows(items) if items.len() == 2)
+        );
+        assert_eq!(rows.len(), 8);
+        self.pop.snapshot("target/shots/browser-menu.png");
     }
     #[cfg(debug_assertions)]
     pub(crate) fn check_group_commands(&mut self) {
@@ -449,6 +600,12 @@ impl Bar {
             self.action_row("タスク バーの設定", Hit::Settings),
             self.row("クイック設定とアクセス許可", Command::Quick, false),
             Row::sep(),
+            self.action_row(
+                "ロック画面の設定",
+                Hit::Url("x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension"),
+            ),
+            self.row("TenBar を再起動", Command::Relaunch, false)
+                .icon("restart"),
             self.action_row("図で見る操作ガイド", Hit::Help),
             self.action_row("TenBar を終了", Hit::Quit),
         ];
@@ -730,6 +887,32 @@ impl Bar {
                 }
             }
             Action(hit) => return self.action(hit, false),
+            SafariWindow(app, item, title) => {
+                if !self.demo
+                    && (browser::profiles(&app.path) != Some(browser::Profiles::Safari)
+                        || mac::process(&app).is_none()
+                        || !windows::extras::press_safari_window(&item, &title))
+                {
+                    self.message("Safari のプロファイルを選び直してください");
+                }
+                return;
+            }
+            OpenBrowser(app) => {
+                if !self.demo && !self.open_profiles(&app) && !mac::launch(&app.path, false) {
+                    self.message("ブラウザを開けませんでした");
+                }
+                return;
+            }
+            BrowserWindow(app, item, title) => {
+                if !self.demo
+                    && (!browser::recognized(&app.path)
+                        || mac::process(&app).is_none()
+                        || !windows::extras::press_browser_command(&item, &title))
+                {
+                    self.message("ウィンドウを開けませんでした。ブラウザのファイルメニューを確認してください");
+                }
+                return;
+            }
             New(path) => return self.action(Hit::Launch(path), true),
             Terminate(app, force) => {
                 if let Err(e) = mac::quit(&app, force) {
@@ -851,12 +1034,12 @@ fn close_label(available: usize, seen: usize) -> String {
     } else if available == 1 {
         "ウィンドウを閉じる".into()
     } else {
-        format!("{available} 個のウィンドウを閉じる")
+        "すべてのウィンドウを閉じる".into()
     }
 }
 #[test]
 fn close_menu_reports_partial_window_access() {
     assert_eq!(close_label(1, 1), "ウィンドウを閉じる");
-    assert_eq!(close_label(2, 2), "2 個のウィンドウを閉じる");
+    assert_eq!(close_label(2, 2), "すべてのウィンドウを閉じる");
     assert_eq!(close_label(1, 3), "操作可能な 1 / 3 窓を閉じる");
 }

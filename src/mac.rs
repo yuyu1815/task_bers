@@ -144,6 +144,14 @@ pub fn similar_bars() -> Vec<&'static str> {
     }).collect()
 }
 pub fn launch(path: &str, new: bool) -> bool {
+    open_app(path, new, None)
+}
+
+pub fn profile_manager(path: &str) -> bool {
+    open_app(path, true, Some("--ProfileManager"))
+}
+
+fn open_app(path: &str, new: bool, argument: Option<&str>) -> bool {
     if !path.ends_with(".app") || !Path::new(path).is_dir() {
         return false;
     }
@@ -154,6 +162,10 @@ pub fn launch(path: &str, new: bool) -> bool {
         }
         let opts: Id = msg_send![class!(NSWorkspaceOpenConfiguration), configuration];
         let _: () = msg_send![&*opts,setCreatesNewApplicationInstance:true];
+        if let Some(argument) = argument {
+            let args: Id = msg_send![class!(NSArray), arrayWithObject:&*ns(argument)];
+            let _: () = msg_send![&*opts, setArguments:&*args];
+        }
         let _: () = msg_send![&*workspace(),openApplicationAtURL:&*url,configuration:&*opts,completionHandler:std::ptr::null::<block2::DynBlock<dyn Fn(*mut AnyObject,*mut AnyObject)>>()];
         true
     }

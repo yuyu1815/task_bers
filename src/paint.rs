@@ -617,6 +617,23 @@ impl Scene {
                         .push(Paint::Circle(a.center(a.w * k, a.h * k), c, 1.5))
                 }
             }
+            "quit" => {
+                line(&[(4., 16.), (16., 4.)]);
+                self.0
+                    .push(Paint::Circle(a.center(a.w * 0.92, a.h * 0.92), c, 1.35));
+            }
+            "incognito" => {
+                line(&[(1., 9.), (19., 9.)]);
+                line(&[(4., 9.), (6., 2.), (10., 3.), (14., 2.), (16., 9.)]);
+                line(&[(9., 14.), (11., 14.)]);
+                for x in [0.15, 0.55] {
+                    self.0.push(Paint::Circle(
+                        a.at(a.w * x, a.h * 0.58, a.w * 0.30, a.h * 0.30),
+                        c,
+                        1.25,
+                    ));
+                }
+            }
             "close" => {
                 line(&[(3., 3.), (17., 17.)]);
                 line(&[(17., 3.), (3., 17.)]);

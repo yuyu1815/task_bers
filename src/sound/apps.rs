@@ -2,7 +2,8 @@
 //! member of a tap, never the key of a saved volume.
 use super::hal;
 use objc2_core_audio::{
-    kAudioHardwarePropertyProcessObjectList, kAudioProcessPropertyBundleID,
+    kAudioHardwarePropertyProcessObjectList, kAudioObjectPropertyScopeOutput,
+    kAudioProcessPropertyBundleID, kAudioProcessPropertyDevices,
     kAudioProcessPropertyIsRunningOutput, kAudioProcessPropertyPID,
 };
 use objc2_foundation::{NSBundle, NSString};
@@ -26,6 +27,7 @@ pub(super) struct Group {
     pub source: Source,
     pub objects: Vec<u32>,
     pub playback: Playback,
+    pub has_output: bool,
 }
 
 // A group is playing if any member plays. Only an explicit stop from every
@@ -119,9 +121,9 @@ fn resolve(
     Source { key, path, name }
 }
 
-fn group(clients: impl IntoIterator<Item = (Source, u32, Playback)>) -> Vec<Group> {
+fn group(clients: impl IntoIterator<Item = (Source, u32, Playback, bool)>) -> Vec<Group> {
     let mut groups = BTreeMap::new();
-    for (source, id, playback) in clients {
+    for (source, id, playback, has_output) in clients {
         if source.key == "dev.yuyu1815.TenBar" || id == 0 {
             continue;
         }
@@ -129,7 +131,9 @@ fn group(clients: impl IntoIterator<Item = (Source, u32, Playback)>) -> Vec<Grou
             source,
             objects: vec![],
             playback: Playback::Stopped,
+            has_output: false,
         });
+        entry.has_output |= has_output;
         entry.objects.push(id);
         entry.playback = entry.playback.max(playback);
     }
@@ -140,9 +144,15 @@ fn group(clients: impl IntoIterator<Item = (Source, u32, Playback)>) -> Vec<Grou
     groups.into_values().collect()
 }
 
+struct Client {
+    pid: i32,
+    source: Source,
+    has_output: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Monitor {
-    known: HashMap<u32, (i32, Source)>,
+    known: HashMap<u32, Client>,
 }
 impl Monitor {
     // A process can exit while another app's route is being built. Do not
@@ -151,7 +161,7 @@ impl Monitor {
         objects.iter().all(|id| {
             self.known
                 .get(id)
-                .is_some_and(|(expected, _)| pid(*id) == Some(*expected as u32))
+                .is_some_and(|client| pid(*id) == Some(client.pid as u32))
         })
     }
 
@@ -161,38 +171,72 @@ impl Monitor {
             kAudioHardwarePropertyProcessObjectList,
             hal::GLOBAL,
         )?;
-        let mut next = HashMap::new();
-        let mut clients = Vec::new();
-        for object in ids {
-            let Some(pid) = hal::number(object, kAudioProcessPropertyPID).map(|v| v as i32) else {
-                continue;
-            };
+        let clients = ids.into_iter().filter_map(|object| {
+            let pid = hal::number(object, kAudioProcessPropertyPID)? as i32;
             if pid <= 1 || pid == std::process::id() as i32 {
-                continue;
+                return None;
             }
-            let source = match self.known.remove(&object) {
-                Some((p, source)) if p == pid => source,
-                _ => {
-                    let Some(exe) = executable(pid) else { continue };
-                    resolve(
-                        &exe,
-                        hal::string(object, kAudioProcessPropertyBundleID),
-                        || responsible(pid),
-                        bundle_id,
-                    )
-                }
-            };
             // IsRunningOutput does not reliably send change notifications.
             let playback = match hal::number(object, kAudioProcessPropertyIsRunningOutput) {
                 Some(1) => Playback::Playing,
                 Some(0) => Playback::Stopped,
                 _ => Playback::Unknown,
             };
-            next.insert(object, (pid, source.clone()));
-            clients.push((source, object, playback));
+            Some((object, pid, playback))
+        });
+        Some(self.update(
+            clients,
+            |object, pid| {
+                let exe = executable(pid)?;
+                Some(resolve(
+                    &exe,
+                    hal::string(object, kAudioProcessPropertyBundleID),
+                    || responsible(pid),
+                    bundle_id,
+                ))
+            },
+            |object| {
+                hal::objects(
+                    object,
+                    kAudioProcessPropertyDevices,
+                    kAudioObjectPropertyScopeOutput,
+                )
+                .is_some_and(|ids| ids.iter().any(|&id| id != 0))
+            },
+        ))
+    }
+
+    fn update(
+        &mut self,
+        observations: impl IntoIterator<Item = (u32, i32, Playback)>,
+        source: impl Fn(u32, i32) -> Option<Source>,
+        output_device: impl Fn(u32) -> bool,
+    ) -> Vec<Group> {
+        let mut next = HashMap::new();
+        let mut clients = Vec::new();
+        for (object, pid, playback) in observations {
+            let mut client = match self.known.remove(&object) {
+                Some(client) if client.pid == pid => client,
+                _ => {
+                    let Some(source) = source(object, pid) else {
+                        continue;
+                    };
+                    Client {
+                        pid,
+                        source,
+                        has_output: false,
+                    }
+                }
+            };
+            // A pause can clear the output device list. Retain evidence only
+            // for this live process object, independently of route activity.
+            client.has_output =
+                client.has_output || playback == Playback::Playing || output_device(object);
+            clients.push((client.source.clone(), object, playback, client.has_output));
+            next.insert(object, client);
         }
         self.known = next;
-        Some(group(clients))
+        group(clients)
     }
 }
 
@@ -256,21 +300,45 @@ mod tests {
         ));
         let parent = make(&format!("{app}/Contents/MacOS/Google Chrome"));
         let rows = group([
-            (helper, 45, Playback::Playing),
-            (parent, 10, Playback::Stopped),
+            (helper, 45, Playback::Playing, true),
+            (parent, 10, Playback::Stopped, false),
         ]);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].source.key, "com.google.Chrome");
+        assert!(rows[0].has_output);
         assert_eq!(rows[0].objects, [10, 45]);
         assert_eq!(rows[0].playback, Playback::Playing);
+    }
+
+    #[test]
+    fn output_history_expires_with_the_object_or_pid_even_for_the_same_bundle() {
+        let mut monitor = Monitor::default();
+        let source = |_, _| Some(resolve("/usr/bin/afplay", None, || None, |_| None));
+        let stopped = [(12, 410, Playback::Stopped)];
+        assert!(!monitor.update(stopped, source, |_| false)[0].has_output);
+        assert!(monitor.update(stopped, source, |_| true)[0].has_output);
+        let paused = monitor.update(stopped, source, |_| false);
+        assert!(paused[0].has_output);
+        assert_eq!(paused[0].playback, Playback::Stopped);
+
+        let reused = [(12, 411, Playback::Stopped)];
+        assert!(!monitor.update(reused, source, |_| false)[0].has_output);
+        monitor.update([(12, 411, Playback::Playing)], source, |_| false);
+        assert!(monitor.update(reused, source, |_| false)[0].has_output);
+        assert!(!monitor.update([(13, 411, Playback::Stopped)], source, |_| false)[0].has_output);
+        assert!(monitor.update([], source, |_| false).is_empty());
+        assert!(!monitor.update(reused, source, |_| false)[0].has_output);
     }
 
     #[test]
     fn refuse_a_missing_or_reused_object_before_muting() {
         let mut monitor = Monitor::default();
         let source = resolve("/usr/bin/afplay", None, || None, |_| None);
-        monitor.known.insert(12, (410, source.clone()));
-        monitor.known.insert(13, (411, source));
+        monitor.update(
+            [(12, 410, Playback::Playing), (13, 411, Playback::Playing)],
+            |_, _| Some(source.clone()),
+            |_| panic!(),
+        );
         assert!(monitor.current(&[12, 13], |id| Some(id + 398)));
         assert!(!monitor.current(&[12], |_| None));
         assert!(!monitor.current(&[12, 13], |_| Some(410)));
@@ -305,6 +373,6 @@ mod tests {
             || None,
             |_| Some("dev.yuyu1815.TenBar".into()),
         );
-        assert!(group([(own, 7, Playback::Playing)]).is_empty());
+        assert!(group([(own, 7, Playback::Playing, true)]).is_empty());
     }
 }

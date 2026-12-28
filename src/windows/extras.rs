@@ -97,6 +97,238 @@ fn values(value: &Ax) -> Vec<Ptr> {
             .collect()
     }
 }
+// Only act on the browser's own File menu. Never send a shortcut to
+// whichever window happens to be frontmost, or fall back to a normal window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BrowserTask {
+    Normal,
+    Incognito,
+    Private,
+    InPrivate,
+}
+
+impl BrowserTask {
+    pub fn from_title(title: &str) -> Option<Self> {
+        // Chrome on macOS uses 新規 and ウインドウ, unlike its Windows labels.
+        // Match the entire command. Other File menu items may mention a window.
+        match title {
+            "New Window" => return Some(Self::Normal),
+            "New Incognito Window" => return Some(Self::Incognito),
+            "New Private Window" => return Some(Self::Private),
+            "New InPrivate Window" => return Some(Self::InPrivate),
+            _ => {}
+        }
+        let text = title
+            .strip_prefix("新規")
+            .or_else(|| title.strip_prefix("新しい"))?;
+        let mode = text
+            .strip_suffix("ウインドウ")
+            .or_else(|| text.strip_suffix("ウィンドウ"))?;
+        match mode.trim() {
+            "" => Some(Self::Normal),
+            "シークレット" => Some(Self::Incognito),
+            "プライベート" => Some(Self::Private),
+            "InPrivate" => Some(Self::InPrivate),
+            _ => None,
+        }
+    }
+}
+
+fn menu_children(element: &Ax) -> Vec<Ax> {
+    let Some(children) = element.attr("AXChildren") else {
+        return vec![];
+    };
+    values(&children)
+        .into_iter()
+        .filter_map(|ptr| unsafe {
+            if ptr.is_null() || CFGetTypeID(ptr) != AXUIElementGetTypeID() {
+                return None;
+            }
+            AXUIElementSetMessagingTimeout(ptr, 0.04);
+            Some(Ax(CFRetain(ptr)))
+        })
+        .collect()
+}
+
+fn menu_title(item: &Ax) -> Option<String> {
+    as_string(item.attr("AXTitle")?.0)
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn browser_fixture() -> Vec<(BrowserTask, String, Ax)> {
+    // Offscreen screenshots never send AXPress. Give the fixture owned AX references.
+    ["新規ウインドウ", "新規シークレット ウインドウ"]
+        .into_iter()
+        .map(|title| {
+            let ptr = unsafe { AXUIElementCreateApplication(std::process::id() as i32) };
+            assert!(!ptr.is_null());
+            (
+                BrowserTask::from_title(title).unwrap(),
+                title.into(),
+                Ax(ptr),
+            )
+        })
+        .collect()
+}
+
+fn file_menu(pid: i32, deadline: Instant) -> Vec<Ax> {
+    let app = unsafe {
+        let ptr = AXUIElementCreateApplication(pid);
+        if ptr.is_null() {
+            return vec![];
+        }
+        AXUIElementSetMessagingTimeout(ptr, 0.04);
+        Ax(ptr)
+    };
+    let Some(bar) = app.attr("AXMenuBar") else {
+        return vec![];
+    };
+    for entry in menu_children(&bar) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if !matches!(menu_title(&entry).as_deref(), Some("ファイル" | "File")) {
+            continue;
+        }
+        return menu_children(&entry)
+            .first()
+            .map(menu_children)
+            .unwrap_or_default();
+    }
+    vec![]
+}
+
+// These actions are only taken from Safari's New Window submenu. Skip the
+// generic and private actions. Never derive profile paths from displayed text.
+fn profile_window(title: &str) -> bool {
+    if BrowserTask::from_title(title).is_some() || title.chars().any(char::is_control) {
+        return false;
+    }
+    title
+        .strip_prefix("New ")
+        .and_then(|s| s.strip_suffix(" Window"))
+        .or_else(|| {
+            title.strip_prefix("新規").and_then(|s| {
+                s.strip_suffix("ウインドウ")
+                    .or_else(|| s.strip_suffix("ウィンドウ"))
+            })
+        })
+        .is_some_and(|name| !name.trim().is_empty())
+}
+
+pub fn safari_windows(pid: i32) -> Vec<(String, Ax)> {
+    let deadline = Instant::now() + Duration::from_millis(120);
+    for entry in file_menu(pid, deadline) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if menu_title(&entry)
+            .as_deref()
+            .and_then(BrowserTask::from_title)
+            != Some(BrowserTask::Normal)
+        {
+            continue;
+        }
+        let Some(menu) = menu_children(&entry).into_iter().next() else {
+            continue;
+        };
+        let mut choices = vec![];
+        for item in menu_children(&menu) {
+            if Instant::now() >= deadline {
+                return vec![];
+            }
+            if let Some(title) = menu_title(&item)
+                && profile_window(&title)
+                && enabled(&item)
+            {
+                choices.push((title, item));
+            }
+        }
+        return choices;
+    }
+    vec![]
+}
+
+pub fn press_safari_window(item: &Ax, title: &str) -> bool {
+    profile_window(title)
+        && menu_title(item).as_deref() == Some(title)
+        && enabled(item)
+        && unsafe { AXUIElementPerformAction(item.0, &ns("AXPress")) == 0 }
+}
+
+#[test]
+fn safari_choices_only_include_named_windows() {
+    for title in [
+        "New Personal Window",
+        "新規仕事用ウインドウ",
+        "新規「個人」ウィンドウ",
+    ] {
+        assert!(profile_window(title));
+    }
+    for title in [
+        "New Window",
+        "New Private Window",
+        "新規プライベートウインドウ",
+        "New Tab",
+        "新規ウインドウ",
+        "Delete Profile",
+        "New   Window",
+    ] {
+        assert!(!profile_window(title));
+    }
+}
+
+pub fn browser_commands(pid: i32) -> Vec<(BrowserTask, String, Ax)> {
+    let deadline = Instant::now() + Duration::from_millis(120);
+    let mut commands = vec![];
+    for item in file_menu(pid, deadline) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if let Some(title) = menu_title(&item)
+            && let Some(task) = BrowserTask::from_title(&title)
+            && enabled(&item)
+        {
+            commands.push((task, title, item));
+        }
+    }
+    commands.sort_by_key(|(task, _, _)| *task);
+    commands
+}
+
+pub fn press_browser_command(item: &Ax, title: &str) -> bool {
+    BrowserTask::from_title(title).is_some()
+        && menu_title(item).as_deref() == Some(title)
+        && enabled(item)
+        && unsafe { AXUIElementPerformAction(item.0, &ns("AXPress")) == 0 }
+}
+
+#[test]
+fn window_commands_exclude_tabs_and_profile_editors() {
+    use BrowserTask::*;
+    for (title, task) in [
+        ("新規ウインドウ", Normal),
+        ("新規シークレット ウインドウ", Incognito),
+        ("新しいシークレット ウィンドウ", Incognito),
+        ("New Incognito Window", Incognito),
+        ("新規プライベートウインドウ", Private),
+        ("新しい InPrivate ウィンドウ", InPrivate),
+    ] {
+        assert_eq!(BrowserTask::from_title(title), Some(task));
+    }
+    for title in [
+        "New Tab",
+        "Edit Profile",
+        "Close Window",
+        "新規タブ",
+        "新しいウィンドウで開く",
+        "新規シークレット タブ",
+        "新規ゲストウインドウ",
+    ] {
+        assert_eq!(BrowserTask::from_title(title), None);
+    }
+}
+
 fn actions(ax: &Ax) -> Vec<String> {
     unsafe {
         let mut out = null();

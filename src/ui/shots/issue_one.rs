@@ -1,6 +1,5 @@
 //! Exercise the real popup handlers with only offscreen fixture content.
 use super::*;
-use crate::power::Dialog;
 
 fn center(b: Rect) -> (f64, f64) {
     (b.x + b.w / 2., b.y + b.h / 2.)
@@ -79,27 +78,33 @@ fn edit(b: &mut Bar) {
         .unwrap()
         .0
         .clone();
-    click(b, first);
-    assert_eq!(b.config.tiles.len(), 1);
+    let (x, y) = target(b, |h| *h == first);
+    let blank = tenbar::launcher::GRID + 165.;
+    for _ in 0..2 {
+        b.pop_mouse(x, y, Pointer::Down, 0);
+        b.pop_mouse(blank, 110., Pointer::Drag, 0);
+        assert_eq!(b.launcher.drag_target, Some(b.config.tiles.len()));
+        b.pop_mouse(blank, 110., Pointer::Up, 0);
+        assert_eq!(b.config.tiles.len(), 1);
+    }
     assert_eq!(b.config.pins, pins);
     b.keyboard(53);
     assert_eq!(b.fly, Fly::Start);
     assert!(!b.launcher.edit_tiles);
     click(b, Hit::Power);
-    assert_eq!(b.fly, Fly::Jump);
-    for dialog in [Dialog::Restart, Dialog::ShutDown] {
-        assert!(
-            b.menu_commands
-                .iter()
-                .any(|c| matches!(c,Command::MacPower(d) if *d == dialog))
-        );
+    assert_eq!(b.fly, Fly::Start);
+    for i in 0..3 {
+        target(b, |hit| *hit == Hit::PowerChoice(i));
     }
-    assert!(
-        b.menu_commands
-            .iter()
-            .any(|c| matches!(c, Command::Relaunch))
-    );
     b.pop.snapshot("target/shots/power.png");
+    b.keyboard(125);
+    assert_eq!(b.launcher.power, Some(1));
+    b.keyboard(53);
+    assert_eq!(b.fly, Fly::Start);
+    assert!(b.launcher.power.is_none());
+    click(b, Hit::Power);
+    click(b, Hit::Power);
+    assert!(b.launcher.power.is_none());
     b.keyboard(53);
     assert_eq!(b.fly, Fly::None);
 }

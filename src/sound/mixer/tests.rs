@@ -53,6 +53,7 @@ impl Fake {
                     path: "/Music.app".into(),
                 },
                 playback: Playback::Playing,
+                has_output: true,
                 objects: vec![23],
             }])),
             log: RefCell::default(),
@@ -1257,6 +1258,23 @@ fn failed_switches_release_every_tap_after_three_attempts_even_if_old_io_advance
 }
 
 #[test]
+fn inactive_output_keeps_its_unadjusted_row_without_requesting_permission_or_io() {
+    let hal = Fake::new();
+    let mut state = visible(&hal);
+    for playback in [Playback::Stopped, Playback::Unknown] {
+        hal.change(|g| g.playback = playback);
+        let view = state.tick();
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.rows[0].0.key, KEY);
+        assert_eq!(view.permission, Permission::Unknown);
+    }
+    hal.change(|g| g.has_output = false);
+    assert!(state.tick().rows.is_empty());
+    assert!(hal.take().is_empty());
+    hal.assert_clean();
+}
+
+#[test]
 fn saved_running_app_keeps_its_slider_without_a_hal_client() {
     let hal = Fake::new();
     let mut state = playing(&hal);
@@ -1392,6 +1410,7 @@ fn add_browser(hal: &Fake, state: &mut Manager<Fake>) {
         },
         objects: vec![91],
         playback: Playback::Playing,
+        has_output: true,
     });
     state.apply(change("browser", Level::new(25)));
 }
@@ -1474,6 +1493,7 @@ fn slow_aggregates_share_the_same_handoff_window_across_apps() {
             },
             objects: vec![id + 40],
             playback: Playback::Playing,
+            has_output: true,
         });
         state.apply(change(&key, Level::new(0)));
     }

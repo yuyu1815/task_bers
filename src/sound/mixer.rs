@@ -545,7 +545,7 @@ impl<H: Hal> Manager<H> {
             for group in groups {
                 let key = &group.source.key;
                 let adjusted = self.levels.contains_key(key);
-                if group.playback == Playback::Playing || adjusted {
+                if group.has_output || adjusted {
                     let error = self
                         .slots
                         .get(key)
@@ -826,12 +826,7 @@ impl Mixer {
         }
         apps::Monitor::default()
             .read()
-            .map(|groups| {
-                groups
-                    .iter()
-                    .filter(|g| g.playback == Playback::Playing)
-                    .count()
-            })
+            .map(|groups| groups.iter().filter(|g| g.has_output).count())
             .ok_or(hal::FAILED.message())
     }
 }
