@@ -36,9 +36,9 @@ macOS 14 以降で動く、Rust と AppKit 製の Windows 10 風タスクバー�
 
 **開き直す**　Ctrl ＋ Esc → `初期設定` → Enter　または　スタート → 歯車 → [アクセス許可 → はじめの設定を開く](docs/setup-access.png)。飛ばした項目も選び直せます。アプリごとの音量と Wi-Fi の名前に必要な許可は、その機能を使うときに確認します。
 
-## 0.7.0 の操作早見表
+## 0.7.1 の操作早見表
 
-[0.7.0 の変更点と更新方法](docs/releases/v0.7.0.md)
+[0.7.1 の変更点と更新方法](docs/releases/v0.7.1.md)
 
 ![時計の横から Wi-Fi、有線、音量、電池、コントロール センターへ。最大化中のバー、タイル編集、電源メニューの操作見本](docs/quick-guide.png)
 
@@ -84,7 +84,7 @@ Wi-Fi 名の表示に必要な[位置情報の許可](https://developer.apple.co
 | 自動で受け取る | 初期設定は **オン**。起動の約 30 秒後と、その後は約 1 日ごとに確認します。通信に失敗したら 15 分、30 分、1 時間と間隔を延ばし、最長 1 日後に再確認します |
 | 自動の通信と再起動を止める | 「TenBar を自動的に更新する」を **オフ** にします。以後は **今すぐ確認** を押したときだけ確認し、新しい版があればダウンロードします |
 | 今すぐ入れ替える | **今すぐ確認** → **準備完了** → **再起動して更新**。再起動するのは TenBar だけです |
-| 最初の 1 回を手動で入れる | Apple シリコンの Mac で `TenBar-v0.7.0-arm64.zip` を開き、旧版の TenBar を終了してから、取り出した `TenBar.app` を同じ場所に置いて開きます。通常は `~/Applications` または `/Applications` です |
+| 最初の 1 回を手動で入れる | Apple シリコンの Mac で `TenBar-v0.7.1-arm64.zip` を開き、旧版の TenBar を終了してから、取り出した `TenBar.app` を同じ場所に置いて開きます。通常は `~/Applications` または `/Applications` です |
 
 ```mermaid
 flowchart LR
@@ -108,8 +108,8 @@ flowchart LR
 
 ### 通信先と確認するもの
 
-- GitHub の [最新リリース](https://github.com/yuyu1815/task_bers/releases/latest) の転送先から `v0.7.0` のようなタグを読みます。新しい版だけを `releases/download/タグ名/` から受け取ります。GitHub API やアクセストークンは使いません。
-- 通信は HTTPS で、接続先を `github.com` と `*.githubusercontent.com` に限ります。通常のリクエストに伴い、接続元 IP、要求したファイル名、User-Agent（例 `TenBar/0.7.0`）が相手に伝わります。言語を示す `Accept-Language` は `*` に固定し、Mac の言語設定、個別の識別子、TenBar の設定、利用状況、検索語、画面の画像は送りません。
+- GitHub の [最新リリース](https://github.com/yuyu1815/task_bers/releases/latest) の転送先から `v0.7.1` のようなタグを読みます。新しい版だけを `releases/download/タグ名/` から受け取ります。GitHub API やアクセストークンは使いません。
+- 通信は HTTPS で、接続先を `github.com` と `*.githubusercontent.com` に限ります。通常のリクエストに伴い、接続元 IP、要求したファイル名、User-Agent（例 `TenBar/0.7.1`）が相手に伝わります。言語を示す `Accept-Language` は `*` に固定し、Mac の言語設定、個別の識別子、TenBar の設定、利用状況、検索語、画面の画像は送りません。
 - `.sha256` は破損の検出に使います。配布元の判定には、**起動中の TenBar の署名が指定するアプリ識別子と証明書**を使います。署名、タグと版、ビルド番号、対応 macOS、arm64 のどれかが合わなければ入れ替えません。別の鍵で自分でビルドした版には、公開版を自動で上書きできません。
 
 ### 失敗したときに戻す
@@ -201,7 +201,7 @@ flowchart LR
 - どの窓か見分けられないときはアイコンを表示し、次の更新でもう一度調べます。一度画像を取得できなくても前の画像を残します。続けて失敗したとき、窓を閉じたとき、画面収録の許可を取り消したときは画像を消します。
 - 対応する窓が1枚ならクリックで最小化、もう一度で復元。アクセシビリティ未許可ではアプリ単位で隠すことがあります。複数枚なら一覧を開きます。**Ctrl ＋ クリック**で同じアプリの窓を順番に切り替えます。
 - Chrome、Safari、Edge、Firefox、Brave などのバーのアイコンを右クリックすると、起動中のブラウザの「ファイル」メニューから新規ウィンドウや非公開ウィンドウの操作を表示します。アクセシビリティの許可が必要です。日本語・英語で認識できた項目だけが対象です。
-- バーのブラウザアイコンをクリックしたときと、右クリックでアプリ名を選んだときの動作は下表のとおりです。既存の窓はプレビューまたは Ctrl ＋ クリックで選択できます。TenBar は既定のプロフィールを変更しません。
+- **起動中のブラウザは左クリックで既存の窓を操作**します。プロフィールを選ぶには **右クリック → アプリ名** を選びます。未起動のアイコンをクリックしたときも下表の動作になります。「タスク」には新規・非公開ウィンドウの操作と、スタートへのピン留めや通知領域への追加などの共通操作を区切り線で分けて表示します。TenBar は既定のプロフィールを変更しません。
 
 | ブラウザ | プロフィールの選択 |
 |---|---|
@@ -335,23 +335,23 @@ macOS 14 以降、Xcode Command Line Tools、Rust 1.93 以降を使用します�
 
 **資産を作る → 同じソースにタグを付ける → 2 ファイルを Release に載せる**
 
-前回と同じ署名鍵のある Apple シリコンの Mac で行います。署名鍵を GitHub や GitHub Actions に渡す必要はありません。先に `Cargo.toml`、`Cargo.lock`、`bundle/Info.plist` の版をそろえ、`CFBundleVersion` も前回より大きくします。0.7.0 では `7` です。以下はリリース対象の変更がコミット済みで、作業ツリーがきれいなときの例です。
+前回と同じ署名鍵のある Apple シリコンの Mac で行います。署名鍵を GitHub や GitHub Actions に渡す必要はありません。先に `Cargo.toml`、`Cargo.lock`、`bundle/Info.plist` の版をそろえ、`CFBundleVersion` も前回より大きくします。0.7.1 では `8` です。以下はリリース対象の変更がコミット済みで、作業ツリーがきれいなときの例です。
 
 ```sh
 ./build check
 bash tests/update.sh
 ./build archive
-(cd dist && shasum -a 256 -c TenBar-v0.7.0-arm64.zip.sha256)
+(cd dist && shasum -a 256 -c TenBar-v0.7.1-arm64.zip.sha256)
 ```
 
 ここまでは配布先を変更しません。ZIP の直下には `TenBar.app` が 1 つ入ります。`./build archive` は更新機能と同じ処理で再展開し、署名、版、ビルド番号、アーキテクチャを確認します。ZIP は 64 MiB、展開後は合計 128 MiB、フォルダを含めて 2,048 項目までです。シンボリックリンクは含められません。次のコマンドは公開するときだけ実行します。
 
 ```sh
-git tag -a v0.7.0 -m 'TenBar 0.7.0'
-git push origin v0.7.0
-gh release create v0.7.0 --verify-tag --latest --title 'TenBar 0.7.0' \
-  --notes-file docs/releases/v0.7.0.md \
-  dist/TenBar-v0.7.0-arm64.zip dist/TenBar-v0.7.0-arm64.zip.sha256
+git tag -a v0.7.1 -m 'TenBar 0.7.1'
+git push origin v0.7.1
+gh release create v0.7.1 --verify-tag --latest --title 'TenBar 0.7.1' \
+  --notes-file docs/releases/v0.7.1.md \
+  dist/TenBar-v0.7.1-arm64.zip dist/TenBar-v0.7.1-arm64.zip.sha256
 ```
 
 公開後は配布ページで **Latest** のタグと 2 つのファイル名を確認します。次回以降は例の版とリリース説明を入れ替えてください。

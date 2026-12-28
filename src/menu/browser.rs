@@ -73,15 +73,21 @@ fn routes_only_known_browsers_to_their_own_profile_actions() {
     use Profiles::*;
     for id in [
         "com.google.Chrome",
+        "com.google.Chrome.beta",
+        "com.google.Chrome.dev",
         "com.google.Chrome.canary",
         "com.brave.Browser",
+        "com.microsoft.edgemac",
         "com.microsoft.edgemac.Beta",
+        "com.microsoft.edgemac.Dev",
+        "com.microsoft.edgemac.Canary",
         "com.vivaldi.Vivaldi",
     ] {
         assert_eq!(strategy(id), Some(Startup));
     }
     for id in [
         "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
         "org.mozilla.nightly",
         "app.zen-browser.zen",
         "org.mozilla.floorp",
@@ -89,8 +95,20 @@ fn routes_only_known_browsers_to_their_own_profile_actions() {
     ] {
         assert_eq!(strategy(id), Some(Manager));
     }
-    assert_eq!(strategy("com.apple.Safari"), Some(Safari));
-    assert_eq!(strategy("company.thebrowser.Browser"), Some(Standard));
+    for id in ["com.apple.Safari", "com.apple.SafariTechnologyPreview"] {
+        assert_eq!(strategy(id), Some(Safari));
+    }
+    for id in [
+        "com.operasoftware.Opera",
+        "company.thebrowser.Browser",
+        "company.thebrowser.dia",
+        "com.openai.atlas",
+        "ai.perplexity.comet",
+        "com.naver.Whale",
+        "net.imput.helium",
+    ] {
+        assert_eq!(strategy(id), Some(Standard));
+    }
     for id in [
         "com.google.Chrome.helper",
         "com.google.Chrome.app.myapp",

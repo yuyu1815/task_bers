@@ -128,6 +128,80 @@ pub struct Card {
     pub app: App,
     pub window: Option<Window>,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum IconAction {
+    Launch,
+    Preview,
+    Cycle,
+    Activate,
+    Reopen,
+    Raise,
+    Minimize,
+}
+
+// Only a launch can consult browser profiles. An existing window, including
+// one without an AX handle, always uses the same controls for every app.
+fn icon_action(app: &App, cards: &[Card], active: i32, new: bool, cycle: bool) -> IconAction {
+    use IconAction::*;
+    if new || !app.running() {
+        return Launch;
+    }
+    match cards {
+        [] => Activate,
+        [card] if card.window.is_none() && !app.hidden => Reopen,
+        [card]
+            if !cycle
+                && active == app.pid
+                && !app.hidden
+                && !card.window.as_ref().is_some_and(|w| w.minimized) =>
+        {
+            Minimize
+        }
+        [_] => Raise,
+        _ if cycle => Cycle,
+        _ => Preview,
+    }
+}
+
+#[test]
+fn running_icons_use_existing_windows_even_without_accessibility() {
+    use IconAction::*;
+    for path in [
+        "/Applications/Google Chrome.app",
+        "/Applications/Firefox.app",
+        "/Applications/Safari.app",
+        "/Applications/TextEdit.app",
+    ] {
+        let mut app = App::from_path(path);
+        assert_eq!(icon_action(&app, &[], 0, false, false), Launch);
+        app.pid = 42;
+        let mut card = Card {
+            app: app.clone(),
+            window: None,
+        };
+        assert_eq!(
+            icon_action(&app, std::slice::from_ref(&card), 42, false, false),
+            Reopen
+        );
+        card.window = Some(Window {
+            ax: None,
+            title: String::new(),
+            id: 1,
+            minimized: false,
+            frame: r(0., 0., 800., 600.),
+        });
+        let mut pair = [card.clone(), card];
+        pair[1].window.as_mut().unwrap().id = 2;
+        assert_eq!(icon_action(&app, &pair, 42, false, false), Preview);
+        assert_eq!(icon_action(&app, &pair, 42, false, true), Cycle);
+        assert_eq!(icon_action(&app, &pair, 42, true, false), Launch);
+        assert_eq!(icon_action(&app, &pair[..1], 42, false, false), Minimize);
+        assert_eq!(icon_action(&app, &pair[..1], 7, false, false), Raise);
+        pair[0].window.as_mut().unwrap().minimized = true;
+        assert_eq!(icon_action(&app, &pair[..1], 42, false, false), Raise);
+    }
+}
+
 fn pointer_on_bar(frame: Rect, hidden: bool, covered: bool, x: f64, y: f64) -> bool {
     !(hidden && covered) && frame.touches_bar(x, y)
 }
@@ -867,10 +941,6 @@ impl Bar {
         let Some(app) = self.apps.get(index).cloned() else {
             return;
         };
-        if !self.demo && !new && !cycle && self.open_profiles(&app) {
-            self.cycle.clear();
-            return;
-        }
         let close_group = self.fly == Fly::Preview
             && self.anchor == Some(Item::App(index))
             && self.pop.key()
@@ -884,37 +954,39 @@ impl Bar {
         if !cycle {
             self.cycle.clear()
         }
-        if new || !app.running() {
-            if !mac::launch(&app.path, new) {
-                self.message("アプリが見つかりません。右クリックでピン留めを外せます。")
+        let cards = if !new && app.running() {
+            self.cards_for(&app)
+        } else {
+            vec![]
+        };
+        match icon_action(&app, &cards, self.active, new, cycle) {
+            IconAction::Launch => {
+                if !new && !cycle && self.open_profiles(&app) {
+                    return;
+                }
+                if !mac::launch(&app.path, new) {
+                    self.message("アプリが見つかりません。右クリックでピン留めを外せます。")
+                }
             }
-            return;
-        }
-        let cards = self.cards_for(&app);
-        if cards.len() > 1 && !cycle {
-            self.preview(index, cards, true);
-            return;
-        }
-        if cycle && cards.len() > 1 {
-            let keys = cards
-                .iter()
-                .map(|card| (card.app.pid, card.window.as_ref().map_or(0, Window::token)))
-                .collect::<Vec<_>>();
-            let active = cards.iter().any(|c| c.app.pid == self.active);
-            let to = self.cycle.next(&app.path, &keys, active);
-            self.raise(&cards[to]);
-            return;
-        }
-        if let Some(card) = cards.first() {
-            if card.window.is_none() && !app.hidden {
+            IconAction::Preview => self.preview(index, cards, true),
+            IconAction::Cycle => {
+                let keys = cards
+                    .iter()
+                    .map(|card| (card.app.pid, card.window.as_ref().map_or(0, Window::token)))
+                    .collect::<Vec<_>>();
+                let active = cards.iter().any(|c| c.app.pid == self.active);
+                let to = self.cycle.next(&app.path, &keys, active);
+                self.raise(&cards[to]);
+            }
+            IconAction::Activate => {
+                mac::activate(&app);
+            }
+            IconAction::Reopen => {
                 mac::launch(&app.path, false);
-                return;
             }
-            if self.active == app.pid
-                && !app.hidden
-                && !card.window.as_ref().is_some_and(|w| w.minimized)
-                && !cycle
-            {
+            IconAction::Raise => self.raise(&cards[0]),
+            IconAction::Minimize => {
+                let card = &cards[0];
                 if let Some(ax) = card.window.as_ref().and_then(|w| w.ax.as_ref()) {
                     if !ax.minimize(true) {
                         self.message("この窓は最小化できません。アプリ全体は右クリックで隠せます");
@@ -924,11 +996,7 @@ impl Bar {
                 } else if !mac::hide(&app) {
                     self.message("アプリを隠せませんでした");
                 }
-            } else {
-                self.raise(card);
             }
-        } else {
-            mac::activate(&app);
         }
     }
     fn raise(&mut self, card: &Card) {
